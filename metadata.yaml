@@ -1,5 +1,5 @@
 homepage: "https://kickbite.io"
 documentation: "https://kickbite.io/docs/server-side-tag"
 versions:
-  - sha: 0000000000000000000000000000000000000000
+  - sha: b060d895729a13974e68fc7b479416f894ce26fd
     changeNotes: Initial release.
