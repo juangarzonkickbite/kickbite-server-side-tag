@@ -106,8 +106,8 @@ ___TEMPLATE_PARAMETERS___
     "name": "requireAnalyticsConsent",
     "checkboxText": "Require analytics consent",
     "simpleValueType": true,
-    "defaultValue": true,
-    "help": "When checked, the tag sets no cookie and sends nothing unless analytics consent is granted. Uncheck this if the site does not use analytics consent."
+    "defaultValue": false,
+    "help": "Leave this unchecked to send every tracked event. When checked, the tag sets no cookie and sends nothing only if analytics consent is explicitly denied. A hit with no consent signal is still sent."
   }
 ]
 
@@ -120,13 +120,14 @@ ___SANDBOXED_JS_FOR_SERVER___
 const JSON = require('JSON');
 const Math = require('Math');
 const generateRandom = require('generateRandom');
-const getAllEventData = require('getAllEventData');
 const getCookieValues = require('getCookieValues');
+const getEventData = require('getEventData');
 const getTimestampMillis = require('getTimestampMillis');
 const getType = require('getType');
 const logToConsole = require('logToConsole');
 const makeNumber = require('makeNumber');
 const makeString = require('makeString');
+const parseUrl = require('parseUrl');
 const sendHttpRequest = require('sendHttpRequest');
 const setCookie = require('setCookie');
 const sha256Sync = require('sha256Sync');
@@ -161,8 +162,62 @@ const TRACKED_EVENTS = {
   purchase: true
 };
 
+const EVENT_KEYS = [
+  'event_name',
+  'event',
+  'ga4_event',
+  'analytics_storage',
+  'x-ga-gcs',
+  'gcs',
+  'hasGivenConsent',
+  'has_given_consent',
+  'page_location',
+  'pageUrl',
+  'page_url',
+  'event_source_url',
+  'actual_url',
+  'page_referrer',
+  'referrer',
+  'document_referrer',
+  'transaction_id',
+  'order_id',
+  'orderId',
+  'order_name',
+  'orderName',
+  'checkout_id',
+  'checkoutId',
+  'checkout_token',
+  'checkoutToken',
+  'net_value_wo_shipping',
+  'netValueWoShipping',
+  'value',
+  'shipping',
+  'event_time_msec',
+  'event_timestamp',
+  'timestamp',
+  'event_time',
+  'ip_override',
+  'user_agent',
+  'facebookId',
+  'facebook_id',
+  'fbp',
+  '_fbp',
+  'googleAnalyticsId',
+  'google_analytics_id',
+  'ga_client_id',
+  'client_id',
+  'ga_cookie',
+  '_ga',
+  'gclid',
+  'googleClickId',
+  'google_click_id',
+  '_gcl_aw',
+  'googleAdsCookie',
+  'google_ads_cookie'
+];
+
 function run() {
-  const eventData = getAllEventData() || {};
+  const eventData = readEventData();
   const eventName = getIncomingEventName(eventData);
 
   if (!TRACKED_EVENTS[eventName]) {
@@ -170,8 +225,8 @@ function run() {
     return data.gtmOnSuccess();
   }
 
-  if (data.requireAnalyticsConsent === true && !hasAnalyticsConsent(eventData)) {
-    log('Skipped, analytics consent not granted');
+  if (data.requireAnalyticsConsent === true && analyticsDenied(eventData)) {
+    log('Skipped, analytics consent denied');
     return data.gtmOnSuccess();
   }
 
@@ -203,7 +258,7 @@ function run() {
   let uid = existingUid;
   if (!uid) {
     if (data.cookieMode === 'client') {
-      log('Skipped, no visitor ID');
+      log('Skipped, no _kbuid cookie in read-only mode');
       return data.gtmOnSuccess();
     }
     uid = createUuid();
@@ -272,6 +327,27 @@ function run() {
     log('Request failed');
     data.gtmOnFailure();
   });
+}
+
+function readEventData() {
+  const eventData = {};
+  for (let i = 0; i < EVENT_KEYS.length; i++) {
+    const key = EVENT_KEYS[i];
+    const value = getEventData(key);
+    if (value !== undefined) eventData[key] = value;
+  }
+  copyChild(eventData, 'consent_state', 'analytics_storage');
+  copyChild(eventData, 'common_cookie', '_fbp');
+  copyChild(eventData, 'common_cookie', '_ga');
+  copyChild(eventData, 'common_cookie', '_gcl_aw');
+  return eventData;
+}
+
+function copyChild(eventData, parent, child) {
+  const value = getEventData(parent + '.' + child);
+  if (value === undefined) return;
+  if (getType(eventData[parent]) !== 'object') eventData[parent] = {};
+  eventData[parent][child] = value;
 }
 
 function log(message) {
@@ -344,12 +420,23 @@ function getGoogleAnalyticsId(eventData) {
 }
 
 function getGoogleClickId(eventData) {
-  return cleanString(
+  const fromEvent = cleanString(
     eventData.gclid ||
     eventData.googleClickId ||
     eventData.google_click_id ||
     ''
   );
+  if (fromEvent) return fromEvent;
+  return gclidFromPageUrl(getPageUrl(eventData));
+}
+
+function gclidFromPageUrl(pageUrl) {
+  if (!pageUrl) return '';
+  const parsed = parseUrl(pageUrl);
+  if (!parsed || getType(parsed.searchParams) !== 'object') return '';
+  const gclid = parsed.searchParams.gclid;
+  if (getType(gclid) === 'array') return cleanString(gclid[0]);
+  return cleanString(gclid);
 }
 
 function getGoogleAdsCookie(eventData) {
@@ -398,19 +485,26 @@ function getConversionId(eventData) {
 }
 
 function getConversionRevenue(eventData) {
-  const value = firstDefined(
+  const net = firstDefined(
     eventData.net_value_wo_shipping,
-    eventData.netValueWoShipping,
-    eventData.net_value,
-    eventData.netValue,
-    eventData.value,
-    eventData.revenue,
-    eventData.checkout_total,
-    eventData.checkoutTotal,
-    eventData.total_price,
-    eventData.totalPrice
+    eventData.netValueWoShipping
   );
+  if (net !== undefined) return formatRevenue(net);
 
+  if (eventData.value === undefined || eventData.value === null || eventData.value === '') {
+    return '';
+  }
+  if (eventData.shipping === undefined || eventData.shipping === null || eventData.shipping === '') {
+    return formatRevenue(eventData.value);
+  }
+
+  const gross = makeNumber(eventData.value);
+  const shipping = makeNumber(eventData.shipping);
+  if (gross !== gross || shipping !== shipping) return '';
+  return formatRevenue(Math.round((gross - shipping) * 100) / 100);
+}
+
+function formatRevenue(value) {
   if (value === undefined || value === null || value === '') return '';
 
   if (getType(value) === 'string') {
@@ -420,7 +514,7 @@ function getConversionRevenue(eventData) {
 
   const numericValue = makeNumber(value);
   if (numericValue === 0) return '0';
-  if (numericValue !== numericValue || !numericValue) return '';
+  if (numericValue !== numericValue || (!numericValue && numericValue !== 0)) return '';
   return makeString(numericValue);
 }
 
@@ -465,29 +559,28 @@ function getEventTimestampMillis(eventData) {
   return Math.floor(timestamp);
 }
 
-// Server templates have no isConsentGranted API. Analytics consent is read
-// from the event. gcs is G1<ad_storage><analytics_storage>, so the analytics
-// bit is the fourth character. Ad storage is not treated as analytics consent.
-function hasAnalyticsConsent(eventData) {
+// Server templates have no isConsentGranted API. gcs is
+// G1<ad_storage><analytics_storage>, so the analytics bit is the fourth
+// character. The tag blocks only on an explicit denial. No signal is allowed.
+function analyticsDenied(eventData) {
   const direct = consentBit(eventData.analytics_storage);
-  if (direct !== undefined) return direct;
+  if (direct === true) return false;
+  if (direct === false) return true;
 
   if (getType(eventData.consent_state) === 'object') {
     const nested = consentBit(eventData.consent_state.analytics_storage);
-    if (nested !== undefined) return nested;
+    if (nested === true) return false;
+    if (nested === false) return true;
   }
 
   const gcs = cleanString(eventData['x-ga-gcs'] || eventData.gcs || '');
   if (gcs.length >= 4 && gcs.charAt(0) === 'G' && gcs.charAt(1) === '1') {
-    if (gcs.charAt(3) === '1') return true;
-    if (gcs.charAt(3) === '0') return false;
+    if (gcs.charAt(3) === '0') return true;
+    if (gcs.charAt(3) === '1') return false;
   }
 
-  if (eventData.hasGivenConsent === true || eventData.has_given_consent === true) {
-    return true;
-  }
   if (eventData.hasGivenConsent === false || eventData.has_given_consent === false) {
-    return false;
+    return true;
   }
   return false;
 }
@@ -528,10 +621,73 @@ ___SERVER_PERMISSIONS___
       },
       "param": [
         {
+          "key": "keyPatterns",
+          "value": {
+            "type": 2,
+            "listItem": [
+              {"type": 1, "string": "event_name"},
+              {"type": 1, "string": "event"},
+              {"type": 1, "string": "ga4_event"},
+              {"type": 1, "string": "analytics_storage"},
+              {"type": 1, "string": "x-ga-gcs"},
+              {"type": 1, "string": "gcs"},
+              {"type": 1, "string": "hasGivenConsent"},
+              {"type": 1, "string": "has_given_consent"},
+              {"type": 1, "string": "page_location"},
+              {"type": 1, "string": "pageUrl"},
+              {"type": 1, "string": "page_url"},
+              {"type": 1, "string": "event_source_url"},
+              {"type": 1, "string": "actual_url"},
+              {"type": 1, "string": "page_referrer"},
+              {"type": 1, "string": "referrer"},
+              {"type": 1, "string": "document_referrer"},
+              {"type": 1, "string": "transaction_id"},
+              {"type": 1, "string": "order_id"},
+              {"type": 1, "string": "orderId"},
+              {"type": 1, "string": "order_name"},
+              {"type": 1, "string": "orderName"},
+              {"type": 1, "string": "checkout_id"},
+              {"type": 1, "string": "checkoutId"},
+              {"type": 1, "string": "checkout_token"},
+              {"type": 1, "string": "checkoutToken"},
+              {"type": 1, "string": "net_value_wo_shipping"},
+              {"type": 1, "string": "netValueWoShipping"},
+              {"type": 1, "string": "value"},
+              {"type": 1, "string": "shipping"},
+              {"type": 1, "string": "event_time_msec"},
+              {"type": 1, "string": "event_timestamp"},
+              {"type": 1, "string": "timestamp"},
+              {"type": 1, "string": "event_time"},
+              {"type": 1, "string": "ip_override"},
+              {"type": 1, "string": "user_agent"},
+              {"type": 1, "string": "facebookId"},
+              {"type": 1, "string": "facebook_id"},
+              {"type": 1, "string": "fbp"},
+              {"type": 1, "string": "_fbp"},
+              {"type": 1, "string": "googleAnalyticsId"},
+              {"type": 1, "string": "google_analytics_id"},
+              {"type": 1, "string": "ga_client_id"},
+              {"type": 1, "string": "client_id"},
+              {"type": 1, "string": "ga_cookie"},
+              {"type": 1, "string": "_ga"},
+              {"type": 1, "string": "gclid"},
+              {"type": 1, "string": "googleClickId"},
+              {"type": 1, "string": "google_click_id"},
+              {"type": 1, "string": "_gcl_aw"},
+              {"type": 1, "string": "googleAdsCookie"},
+              {"type": 1, "string": "google_ads_cookie"},
+              {"type": 1, "string": "consent_state.analytics_storage"},
+              {"type": 1, "string": "common_cookie._fbp"},
+              {"type": 1, "string": "common_cookie._ga"},
+              {"type": 1, "string": "common_cookie._gcl_aw"}
+            ]
+          }
+        },
+        {
           "key": "eventDataAccess",
           "value": {
             "type": 1,
-            "string": "any"
+            "string": "specific"
           }
         }
       ]
@@ -684,7 +840,15 @@ scenarios:
     };
     const sent = {};
     let cookieValue = '';
-    mock('getAllEventData', function() { return eventData; });
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
     mock('getCookieValues', function() { return []; });
     mock('getTimestampMillis', function() { return 1793702543000; });
     mock('setCookie', function(name, value) { cookieValue = value; });
@@ -738,7 +902,15 @@ scenarios:
     };
     const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
     const sent = {};
-    mock('getAllEventData', function() { return eventData; });
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
     mock('getCookieValues', function(name) {
       if (name === '_kbuid') return [uid];
       return [];
@@ -790,7 +962,15 @@ scenarios:
     };
     const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
     const sent = {};
-    mock('getAllEventData', function() { return eventData; });
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
     mock('getCookieValues', function(name) {
       if (name === '_kbuid') return [uid];
       return [];
@@ -813,13 +993,20 @@ scenarios:
     assertApi('gtmOnSuccess').wasCalled();
 - name: Read-only mode with no cookie sends nothing
   code: |-
-    mock('getAllEventData', function() {
-      return {
+    const eventData = {
         event_name: 'page_view',
         page_location: 'https://www.brand.com/shoes',
         ip_override: '203.0.113.10',
         user_agent: 'Mozilla/5.0'
-      };
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
     });
     mock('getCookieValues', function() { return []; });
     runCode({
@@ -830,17 +1017,27 @@ scenarios:
     assertApi('setCookie').wasNotCalled();
     assertApi('sendHttpRequest').wasNotCalled();
     assertApi('generateRandom').wasNotCalled();
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: Skipped, no _kbuid cookie in read-only mode'
+    );
     assertApi('gtmOnSuccess').wasCalled();
     assertApi('gtmOnFailure').wasNotCalled();
 - name: Non-listed event is dropped
   code: |-
-    mock('getAllEventData', function() {
-      return {
+    const eventData = {
         event_name: 'scroll',
         page_location: 'https://www.brand.com/shoes',
         ip_override: '203.0.113.10',
         user_agent: 'Mozilla/5.0'
-      };
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
     });
     mock('getCookieValues', function() { return []; });
     runCode({
@@ -863,11 +1060,20 @@ scenarios:
       transaction_id: 'BK-20261104-5531',
       net_value_wo_shipping: '1849.00',
       value: '9999',
+      shipping: '50',
       gclid: 'EAIaIQobChMIyrDh8vu'
     };
     const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
     const sent = {};
-    mock('getAllEventData', function() { return eventData; });
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
     mock('getCookieValues', function(name) {
       if (name === '_kbuid') return [uid];
       if (name === '_fbp') return ['fb.1.1785842487563.2478498648'];
@@ -918,7 +1124,15 @@ scenarios:
     };
     const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
     const sent = {};
-    mock('getAllEventData', function() { return eventData; });
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
     mock('getCookieValues', function(name) {
       if (name === '_kbuid') return [uid];
       if (name === '_gcl_aw') return ['GCL.1.aw'];
@@ -944,19 +1158,33 @@ scenarios:
     }]);
     assertThat(payload.c.g2).isEqualTo('GCL.1.aw');
     assertApi('gtmOnSuccess').wasCalled();
-- name: Without analytics consent nothing is sent or set
+- name: Explicit analytics denial sends nothing
   code: |-
-    mock('getAllEventData', function() {
-      return {
+    const eventData = {
         event_name: 'page_view',
         page_location: 'https://www.brand.com/shoes',
         page_referrer: 'https://www.google.com/',
         ip_override: '203.0.113.10',
         user_agent: 'Mozilla/5.0',
         'x-ga-gcs': 'G110'
-      };
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
     });
     mock('getCookieValues', function() { return []; });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: true
+    });
+    eventData['x-ga-gcs'] = undefined;
+    eventData.analytics_storage = 'denied';
     runCode({
       appId: 'brand',
       cookieMode: 'server',
@@ -971,14 +1199,21 @@ scenarios:
   code: |-
     const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
     const sent = {};
-    mock('getAllEventData', function() {
-      return {
+    const eventData = {
         event_name: 'page_view',
         page_location: 'https://www.brand.com/shoes',
         ip_override: '203.0.113.10',
         user_agent: 'Mozilla/5.0',
         'x-ga-gcs': 'G101'
-      };
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
     });
     mock('getCookieValues', function(name) {
       if (name === '_kbuid') return [uid];
@@ -1004,14 +1239,21 @@ scenarios:
   code: |-
     const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
     const sent = {};
-    mock('getAllEventData', function() {
-      return {
+    const eventData = {
         event_name: 'view_item',
         page_location: 'https://www.brand.com/shoes',
         page_referrer: '',
         ip_override: '203.0.113.10',
         user_agent: 'Mozilla/5.0'
-      };
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
     });
     mock('getCookieValues', function(name) {
       if (name === '_kbuid') return [uid];
@@ -1035,13 +1277,20 @@ scenarios:
   code: |-
     const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
     const sent = {};
-    mock('getAllEventData', function() {
-      return {
+    const eventData = {
         event_name: 'add_to_cart',
         page_location: 'https://www.brand.com/shoes',
         ip_override: '203.0.113.10',
         user_agent: 'Mozilla/5.0'
-      };
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
     });
     mock('getCookieValues', function(name) {
       if (name === '_kbuid') return [uid];
@@ -1064,13 +1313,20 @@ scenarios:
 - name: Cookie domain override is used when set
   code: |-
     const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
-    mock('getAllEventData', function() {
-      return {
+    const eventData = {
         event_name: 'page_view',
         page_location: 'https://www.gamma.nl/',
         ip_override: '203.0.113.10',
         user_agent: 'Mozilla/5.0'
-      };
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
     });
     mock('getCookieValues', function(name) {
       if (name === '_kbuid') return [uid];
@@ -1094,6 +1350,152 @@ scenarios:
       sameSite: 'lax',
       httpOnly: false
     });
+    assertApi('gtmOnSuccess').wasCalled();
+- name: No consent signal still sends when the check is on
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.brand.com/shoes',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: true
+    });
+    assertApi('sendHttpRequest').wasCalled();
+    assertApi('setCookie').wasCalled();
+    const payload = require('JSON').parse(sent.body);
+    assertThat(payload.uid).isEqualTo(uid);
+    assertApi('gtmOnFailure').wasNotCalled();
+- name: Purchase revenue subtracts shipping when no net value is set
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'purchase',
+      page_location: 'https://www.brand.com/booking/confirmation',
+      page_referrer: 'https://www.google.com/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      transaction_id: 'ORD-15',
+      value: '199',
+      shipping: '15'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    const payload = require('JSON').parse(sent.body);
+    assertThat(payload.cid).isEqualTo('ORD-15');
+    assertThat(payload.cr).isEqualTo('184');
+    assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
+- name: Purchase without revenue fails
+  code: |-
+    const eventData = {
+      event_name: 'purchase',
+      page_location: 'https://www.brand.com/booking/confirmation',
+      transaction_id: 'ORD-16',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0'
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function() { return ['3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613']; });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertApi('sendHttpRequest').wasNotCalled();
+    assertApi('setCookie').wasNotCalled();
+    assertApi('gtmOnFailure').wasCalled();
+    assertApi('gtmOnSuccess').wasNotCalled();
+- name: gclid is read from the page URL
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.brand.com/shoes?gclid=from-url&utm_source=ads',
+      page_referrer: 'https://www.google.com/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    const payload = require('JSON').parse(sent.body);
+    assertThat(payload.c).isEqualTo({g1: 'from-url'});
+    assertThat(payload.u).isEqualTo('https://www.brand.com/shoes?gclid=from-url&utm_source=ads');
     assertApi('gtmOnSuccess').wasCalled();
 
 

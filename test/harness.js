@@ -81,13 +81,14 @@ function checkTemplate() {
     JSON: true,
     Math: true,
     generateRandom: true,
-    getAllEventData: true,
     getCookieValues: true,
+    getEventData: true,
     getTimestampMillis: true,
     getType: true,
     logToConsole: true,
     makeNumber: true,
     makeString: true,
+    parseUrl: true,
     sendHttpRequest: true,
     setCookie: true,
     sha256Sync: true
@@ -123,6 +124,55 @@ function checkTemplate() {
     if (blob.indexOf(name) < 0) throw new Error('Missing cookie permission ' + name);
   });
   if (blob.indexOf('"debug"') < 0) throw new Error('Logging is not limited to debug');
+
+  const eventPermission = permissions.filter(function(entry) {
+    return entry.instance.key.publicId === 'read_event_data';
+  })[0];
+  const params = {};
+  eventPermission.instance.param.forEach(function(param) {
+    params[param.key] = param.value;
+  });
+  if (!params.eventDataAccess || params.eventDataAccess.string !== 'specific') {
+    throw new Error('Event data access is not limited to specific keys');
+  }
+  const permitted = params.keyPatterns.listItem.map(function(item) {
+    return item.string;
+  });
+  const used = eventKeysUsedByTemplate(code);
+  permitted.sort();
+  used.sort();
+  if (!equal(permitted, used)) {
+    throw new Error('Event data keys differ.\npermitted: ' + permitted.join(',') +
+      '\nused: ' + used.join(','));
+  }
+
+  const metadata = fs.readFileSync(path.join(__dirname, '..', 'metadata.yaml'), 'utf8');
+  if (metadata.indexOf('REPLACE_WITH_GITHUB_OWNER/REPLACE_WITH_REPO/blob/main/README.md') < 0) {
+    throw new Error('Documentation URL is not the README placeholder');
+  }
+}
+
+function eventKeysUsedByTemplate(code) {
+  const start = code.indexOf('const EVENT_KEYS = [');
+  const end = code.indexOf('];', start);
+  if (start < 0 || end < 0) throw new Error('EVENT_KEYS is missing');
+  const keys = [];
+  const list = code.slice(start, end);
+  const quoted = /'([^']+)'/g;
+  let match;
+  while ((match = quoted.exec(list))) keys.push(match[1]);
+  const dotted = /getEventData\(parent \+ '\.' \+ child\)/g;
+  if (!dotted.test(code)) {
+    throw new Error('Nested event reads must stay on getEventData(parent + child)');
+  }
+  ['consent_state.analytics_storage', 'common_cookie._fbp', 'common_cookie._ga', 'common_cookie._gcl_aw']
+    .forEach(function(path) {
+      if (code.indexOf("'" + path.split('.')[0] + "'") < 0) {
+        throw new Error('Missing nested read ' + path);
+      }
+      keys.push(path);
+    });
+  return keys;
 }
 
 function createRunner(templateCode) {
@@ -155,8 +205,27 @@ function createRunner(templateCode) {
       getTimestampMillis: function() {
         return Date.now();
       },
-      getAllEventData: function() {
-        return {};
+      getEventData: function() {
+        return undefined;
+      },
+      parseUrl: function(url) {
+        let parsed;
+        try {
+          parsed = new URL(url);
+        } catch (error) {
+          return undefined;
+        }
+        const searchParams = {};
+        parsed.searchParams.forEach(function(value, key) {
+          if (searchParams[key] === undefined) searchParams[key] = value;
+          else if (Array.isArray(searchParams[key])) searchParams[key].push(value);
+          else searchParams[key] = [searchParams[key], value];
+        });
+        return {
+          href: parsed.href,
+          search: parsed.search,
+          searchParams: searchParams
+        };
       },
       getCookieValues: function() {
         return [];

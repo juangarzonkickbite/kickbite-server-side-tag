@@ -1,5 +1,7 @@
 homepage: "https://kickbite.io"
-documentation: "https://kickbite.io/docs/server-side-tag"
+# Placeholder. The public GitHub repository URL is not decided yet.
+# Replace this with that repository's README.md before gallery submission.
+documentation: "https://github.com/REPLACE_WITH_GITHUB_OWNER/REPLACE_WITH_REPO/blob/main/README.md"
 versions:
   - sha: b060d895729a13974e68fc7b479416f894ce26fd
     changeNotes: Initial release.

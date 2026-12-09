@@ -19,9 +19,19 @@ The tag ignores any other event name.
 
 ## Consent
 
-**Require analytics consent** is on by default. While it is on, the tag sets no cookie and sends nothing unless analytics consent is granted. Your web container must forward that consent (Google Consent Mode, or an `analytics_storage` value on the event).
+**Require analytics consent** is off by default, so every tracked event is sent.
 
-If the site does not use analytics consent, uncheck the box.
+Turn it on when the site uses analytics consent. The tag then sets no cookie and sends nothing only when analytics consent is explicitly denied, for example `analytics_storage` is `denied`, or the analytics digit of `gcs` / `x-ga-gcs` is `0` (`G100` and `G110`). A hit with no consent signal is still sent.
+
+## Purchase revenue
+
+On a purchase, `cr` is the revenue net of shipping:
+
+1. `net_value_wo_shipping` when that field is present.
+2. Otherwise `value` minus `shipping` when `shipping` is present.
+3. Otherwise `value`.
+
+The tag fails, and sends nothing, when the purchase has no order id or no revenue.
 
 ## Visitor ID
 
@@ -43,7 +53,7 @@ Set `_kbuid` in the browser yourself (for example in Adobe Launch):
 - HttpOnly: off
 - Domain: the website's root domain
 
-The tag then only reads that cookie. It does not create one and it does not refresh the expiry. An event with no `_kbuid` cookie is not sent.
+The tag then only reads that cookie. It does not create one and it does not refresh the expiry. An event with no `_kbuid` cookie is not sent. In Preview, the debug log says `Skipped, no _kbuid cookie in read-only mode`.
 
 ## Test in Preview
 
@@ -52,6 +62,14 @@ The tag then only reads that cookie. It does not create one and it does not refr
 3. On the first page view, the tag should set `_kbuid` and POST to `https://tr.kickbite.io/tr`. The response status should be 2xx.
 4. Load a second page. The same visitor ID is sent. The cookie value does not change.
 5. Complete a test purchase. The request includes the order ID and the revenue net of shipping.
-6. If you require analytics consent, refuse it and load another page. The tag sets no cookie and sends nothing.
+6. If you turned on **Require analytics consent**, deny analytics consent and load another page. The tag sets no cookie and sends nothing. With no consent signal, the event is still sent.
 
 When you go live, remove the Kickbite browser script (u.js) at the same time. Running both gives one visitor two IDs.
+
+## Before gallery submission
+
+These are still open:
+
+- The template icon is empty. Add a square PNG, JPEG, or GIF, 48–96 px, under 50 KB.
+- The brand id is still `brand_dummy`.
+- `metadata.yaml` `documentation` is a placeholder for this README on the public GitHub repository. That repository URL is not decided yet.
