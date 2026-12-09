@@ -147,8 +147,14 @@ function checkTemplate() {
   }
 
   const metadata = fs.readFileSync(path.join(__dirname, '..', 'metadata.yaml'), 'utf8');
-  if (metadata.indexOf('REPLACE_WITH_GITHUB_OWNER/REPLACE_WITH_REPO/blob/main/README.md') < 0) {
-    throw new Error('Documentation URL is not the README placeholder');
+  if (metadata.indexOf('https://github.com/juangarzonkickbite/kickbite-server-side-tag#readme') < 0) {
+    throw new Error('Documentation URL is not the GitHub README');
+  }
+  if (!info.brand || info.brand.id !== 'brand_kickbite' || info.brand.displayName !== 'Kickbite') {
+    throw new Error('Brand id or display name is wrong');
+  }
+  if (!info.brand.thumbnail || info.brand.thumbnail.indexOf('data:image/png;base64,') !== 0) {
+    throw new Error('Template thumbnail is missing');
   }
 }
 

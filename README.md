@@ -66,10 +66,4 @@ The tag then only reads that cookie. It does not create one and it does not refr
 
 When you go live, remove the Kickbite browser script (u.js) at the same time. Running both gives one visitor two IDs.
 
-## Before gallery submission
-
-These are still open:
-
-- The template icon is empty. Add a square PNG, JPEG, or GIF, 48–96 px, under 50 KB.
-- The brand id is still `brand_dummy`.
-- `metadata.yaml` `documentation` is a placeholder for this README on the public GitHub repository. That repository URL is not decided yet.
+Template source: https://github.com/juangarzonkickbite/kickbite-server-side-tag#readme

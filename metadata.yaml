@@ -1,7 +1,5 @@
 homepage: "https://kickbite.io"
-# Placeholder. The public GitHub repository URL is not decided yet.
-# Replace this with that repository's README.md before gallery submission.
-documentation: "https://github.com/REPLACE_WITH_GITHUB_OWNER/REPLACE_WITH_REPO/blob/main/README.md"
+documentation: "https://github.com/juangarzonkickbite/kickbite-server-side-tag#readme"
 versions:
   - sha: 7da9e6cf2a6d53c276301c3927337968b043b61f
     changeNotes: Consent defaults off and blocks only an explicit denial. Purchase revenue is net of shipping. gclid is read from the page URL. Event data access is limited to the keys the tag reads.
