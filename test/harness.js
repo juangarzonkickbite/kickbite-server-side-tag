@@ -1,0 +1,301 @@
+// Runs the template's ___TESTS___ scenarios with mocked server-side GTM APIs.
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const tplPath = path.join(__dirname, '..', 'template.tpl');
+const tpl = fs.readFileSync(tplPath, 'utf8');
+
+function section(name) {
+  const start = tpl.indexOf(name);
+  if (start < 0) throw new Error('Missing section ' + name);
+  const rest = tpl.slice(start + name.length);
+  const match = rest.match(/\n___[A-Z][A-Z0-9_]*___\n/);
+  const body = match ? rest.slice(0, match.index) : rest;
+  return body.replace(/^\n/, '').replace(/\s+$/, '');
+}
+
+function parseScenarios(text) {
+  const scenarios = [];
+  let current = null;
+  let inCode = false;
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const nameMatch = line.match(/^- name: (.*)$/);
+    if (nameMatch) {
+      if (current) scenarios.push(current);
+      current = {name: nameMatch[1].trim(), codeLines: []};
+      inCode = false;
+      continue;
+    }
+    if (current && /^  code: \|-$/.test(line)) {
+      inCode = true;
+      continue;
+    }
+    if (!inCode) continue;
+    if (line.startsWith('    ')) current.codeLines.push(line.slice(4));
+    else if (line.trim() === '') current.codeLines.push('');
+    else inCode = false;
+  }
+  if (current) scenarios.push(current);
+  return scenarios;
+}
+
+function equal(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i++) {
+    const key = aKeys[i];
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !equal(a[key], b[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function checkTemplate() {
+  if (!tpl.includes('___TERMS_OF_SERVICE___')) {
+    throw new Error('Gallery Terms of Service section is missing');
+  }
+  const info = JSON.parse(section('___INFO___'));
+  if (info.displayName !== 'Kickbite Server-Side Tag') {
+    throw new Error('Unexpected display name');
+  }
+  if (!info.containerContexts || info.containerContexts.indexOf('SERVER') < 0) {
+    throw new Error('Template is not a server tag');
+  }
+  if (!equal(info.categories, ['ANALYTICS', 'ATTRIBUTION'])) {
+    throw new Error('Unexpected categories');
+  }
+  JSON.parse(section('___TEMPLATE_PARAMETERS___'));
+
+  const code = section('___SANDBOXED_JS_FOR_SERVER___');
+  const allowed = {
+    JSON: true,
+    Math: true,
+    generateRandom: true,
+    getAllEventData: true,
+    getCookieValues: true,
+    getTimestampMillis: true,
+    getType: true,
+    logToConsole: true,
+    makeNumber: true,
+    makeString: true,
+    sendHttpRequest: true,
+    setCookie: true,
+    sha256Sync: true
+  };
+  const requirePattern = /require\('([^']+)'\)/g;
+  let requireMatch;
+  while ((requireMatch = requirePattern.exec(code))) {
+    if (!allowed[requireMatch[1]]) {
+      throw new Error('Unexpected API ' + requireMatch[1]);
+    }
+  }
+
+  const permissions = JSON.parse(section('___SERVER_PERMISSIONS___'));
+  const ids = permissions.map(function(entry) {
+    return entry.instance.key.publicId;
+  });
+  if (!equal(ids, [
+    'read_event_data',
+    'send_http',
+    'get_cookies',
+    'set_cookies',
+    'logging'
+  ])) {
+    throw new Error('Unexpected permissions: ' + ids.join(', '));
+  }
+
+  const blob = JSON.stringify(permissions);
+  if (blob.indexOf('https://tr.kickbite.io/*') < 0) {
+    throw new Error('HTTP permission is missing the Kickbite endpoint');
+  }
+  if (blob.indexOf('http://') >= 0) throw new Error('Insecure HTTP permission');
+  ['"_kbuid"', '"_fbp"', '"_ga"', '"_gcl_aw"'].forEach(function(name) {
+    if (blob.indexOf(name) < 0) throw new Error('Missing cookie permission ' + name);
+  });
+  if (blob.indexOf('"debug"') < 0) throw new Error('Logging is not limited to debug');
+}
+
+function createRunner(templateCode) {
+  return function runScenario(scenario) {
+    const calls = {};
+    const mocks = {};
+
+    function record(name, args) {
+      if (!calls[name]) calls[name] = [];
+      calls[name].push(args);
+    }
+
+    function getType(value) {
+      if (value === null) return 'null';
+      if (Array.isArray(value)) return 'array';
+      return typeof value;
+    }
+
+    const defaults = {
+      JSON: JSON,
+      Math: Math,
+      Promise: Promise,
+      getType: getType,
+      makeString: function(value) {
+        return String(value);
+      },
+      makeNumber: function(value) {
+        return Number(value);
+      },
+      getTimestampMillis: function() {
+        return Date.now();
+      },
+      getAllEventData: function() {
+        return {};
+      },
+      getCookieValues: function() {
+        return [];
+      },
+      setCookie: function() {},
+      generateRandom: function(min, max) {
+        return min + Math.floor(Math.random() * (max - min + 1));
+      },
+      sha256Sync: function(input, options) {
+        const digest = crypto.createHash('sha256').update(String(input), 'utf8');
+        const encoding = options && options.outputEncoding;
+        if (encoding === 'hex') return digest.digest('hex');
+        if (encoding === 'base64') return digest.digest('base64');
+        return digest.digest('base64url');
+      },
+      logToConsole: function() {},
+      sendHttpRequest: function() {
+        return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+      }
+    };
+
+    function requireApi(name) {
+      if (name === 'JSON' || name === 'Math' || name === 'Promise') return defaults[name];
+      return function() {
+        const args = Array.prototype.slice.call(arguments);
+        record(name, args);
+        if (Object.prototype.hasOwnProperty.call(mocks, name)) {
+          const mocked = mocks[name];
+          if (typeof mocked === 'function') return mocked.apply(null, args);
+          return mocked;
+        }
+        if (typeof defaults[name] !== 'function') {
+          throw new Error('No API ' + name);
+        }
+        return defaults[name].apply(null, args);
+      };
+    }
+
+    function mock(name, value) {
+      mocks[name] = value;
+    }
+
+    function runCode(input) {
+      const data = {};
+      const source = input || {};
+      Object.keys(source).forEach(function(key) {
+        data[key] = source[key];
+      });
+      data.gtmOnSuccess = function() {
+        record('gtmOnSuccess', Array.prototype.slice.call(arguments));
+      };
+      data.gtmOnFailure = function() {
+        record('gtmOnFailure', Array.prototype.slice.call(arguments));
+      };
+      const fn = new Function('data', 'require', '"use strict";\n' + templateCode);
+      return fn(data, requireApi);
+    }
+
+    function fail(message) {
+      const error = new Error(message);
+      error.isAssertion = true;
+      throw error;
+    }
+
+    function assertThat(actual) {
+      return {
+        isEqualTo: function(expected) {
+          if (!equal(actual, expected)) {
+            fail('expected ' + JSON.stringify(expected) + ' but got ' + JSON.stringify(actual));
+          }
+        },
+        isTrue: function() {
+          if (actual !== true) fail('expected true but got ' + JSON.stringify(actual));
+        },
+        isString: function() {
+          if (typeof actual !== 'string') fail('expected a string but got ' + JSON.stringify(actual));
+        },
+        hasLength: function(length) {
+          if (actual == null || actual.length !== length) {
+            fail('expected length ' + length + ' but got ' + JSON.stringify(actual));
+          }
+        }
+      };
+    }
+
+    function assertApi(name) {
+      const list = calls[name] || [];
+      return {
+        wasCalled: function() {
+          if (!list.length) fail(name + ' was not called');
+        },
+        wasNotCalled: function() {
+          if (list.length) fail(name + ' was called ' + list.length + ' time(s)');
+        },
+        wasCalledWith: function() {
+          const expected = Array.prototype.slice.call(arguments);
+          const found = list.some(function(args) {
+            return args.length === expected.length && equal(args, expected);
+          });
+          if (!found) {
+            fail(name + ' was not called with ' + JSON.stringify(expected) +
+              '; calls were ' + JSON.stringify(list));
+          }
+        }
+      };
+    }
+
+    const fn = new Function(
+      'mock',
+      'runCode',
+      'assertThat',
+      'assertApi',
+      'require',
+      '"use strict";\n' + scenario.codeLines.join('\n')
+    );
+    fn(mock, runCode, assertThat, assertApi, requireApi);
+  };
+}
+
+function main() {
+  checkTemplate();
+  const scenarios = parseScenarios(section('___TESTS___'));
+  if (!scenarios.length) throw new Error('No test scenarios found');
+  const runScenario = createRunner(section('___SANDBOXED_JS_FOR_SERVER___'));
+  let passed = 0;
+  const failures = [];
+  scenarios.forEach(function(scenario) {
+    try {
+      runScenario(scenario);
+      passed += 1;
+      console.log('PASS ' + scenario.name);
+    } catch (error) {
+      failures.push({name: scenario.name, error: error});
+      console.log('FAIL ' + scenario.name);
+      console.log('  ' + (error && error.stack ? error.stack : error));
+    }
+  });
+  console.log(passed + ' passing, ' + failures.length + ' failing');
+  if (failures.length || passed !== scenarios.length) process.exit(1);
+}
+
+main();
