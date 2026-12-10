@@ -120,10 +120,18 @@ function checkTemplate() {
     throw new Error('HTTP permission is missing the Kickbite endpoint');
   }
   if (blob.indexOf('http://') >= 0) throw new Error('Insecure HTTP permission');
-  ['"_kbuid"', '"_fbp"', '"_ga"', '"_gcl_aw"'].forEach(function(name) {
+  ['"_kbuid"', '"_fbp"', '"_ga"', '"_gcl_aw"', '"FPID"', '"tracking-customerId"'].forEach(function(name) {
     if (blob.indexOf(name) < 0) throw new Error('Missing cookie permission ' + name);
   });
-  if (blob.indexOf('"debug"') < 0) throw new Error('Logging is not limited to debug');
+  const logging = permissions.filter(function(entry) {
+    return entry.instance.key.publicId === 'logging';
+  })[0];
+  const loggingEnv = logging.instance.param.filter(function(param) {
+    return param.key === 'environments';
+  })[0];
+  if (!loggingEnv || loggingEnv.value.string !== 'all') {
+    throw new Error('Logging must run in every environment, not only debug');
+  }
 
   const eventPermission = permissions.filter(function(entry) {
     return entry.instance.key.publicId === 'read_event_data';
@@ -159,6 +167,9 @@ function checkTemplate() {
   if (tpl.indexOf('Use this with read-only cookie mode when the container is on a different domain') < 0) {
     throw new Error('Visitor ID event field help must mention read-only mode on another domain');
   }
+  if (tpl.indexOf('cannot set a cookie on gamma.nl') < 0) {
+    throw new Error('Cookie domain help must say the container cannot set the shop cookie');
+  }
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   if (readme.indexOf('Same-domain container:') < 0 ||
       readme.indexOf('Cross-domain container:') < 0 ||
@@ -167,6 +178,21 @@ function checkTemplate() {
   }
   if (readme.indexOf('That id is a placeholder: confirm it with the customer') < 0) {
     throw new Error('README must say the OneTrust group id is a placeholder');
+  }
+  if (readme.indexOf('7 days') < 0 || readme.indexOf('24 hours') < 0) {
+    throw new Error('README must describe the Safari script-cookie cap');
+  }
+  if (readme.indexOf('server-set') < 0 || readme.indexOf('FPID') < 0) {
+    throw new Error('README must mention server-set FPID as the longer-lived id');
+  }
+  if (readme.indexOf('1.849,00') < 0 || readme.indexOf('A net amount of 0 does not win') < 0) {
+    throw new Error('README must document the revenue rule');
+  }
+  if (readme.indexOf('www.acceptatie.gamma.nl') < 0) {
+    throw new Error('README must list www.acceptatie hosts');
+  }
+  if (readme.indexOf('Not sent: no valid visitor id') < 0) {
+    throw new Error('README must document the missing visitor id failure');
   }
 }
 

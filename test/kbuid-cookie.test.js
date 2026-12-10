@@ -121,10 +121,20 @@ function usePage(hostname, options) {
   const opts = options || {};
   const doc = opts.document || createDocument(hostname, opts.cookies);
   if (doc.setHost) doc.setHost(hostname);
+  const listeners = [];
   const win = {
     location: {hostname: hostname},
-    OnetrustActiveGroups: opts.groups
+    OnetrustActiveGroups: opts.groups,
+    addEventListener: function(type, fn) {
+      listeners.push({type: type, fn: fn});
+    },
+    dispatchEvent: function(event) {
+      listeners.forEach(function(entry) {
+        if (entry.type === event.type) entry.fn(event);
+      });
+    }
   };
+  if (opts.optanon !== undefined) win.OptanonActiveGroups = opts.optanon;
   if (opts.crypto) win.crypto = opts.crypto;
   if (opts.cryptoOnWindow) win.crypto = opts.cryptoOnWindow;
   global.window = win;
@@ -234,7 +244,14 @@ test('sets the parent domain for each production host', function () {
 });
 
 test('acceptance hosts are host-only by default', function () {
-  ['acceptatie.gamma.nl', 'acceptatie.karwei.nl', 'acceptie.karwei.nl'].forEach(function (host) {
+  [
+    'acceptatie.gamma.nl',
+    'www.acceptatie.gamma.nl',
+    'acceptatie.karwei.nl',
+    'www.acceptatie.karwei.nl',
+    'acceptie.karwei.nl',
+    'www.acceptie.karwei.nl'
+  ].forEach(function (host) {
     const page = usePage(host, {crypto: fillCrypto(0xff)});
     const id = install();
     assert.strictEqual(id, FROM_CRYPTO);
@@ -286,24 +303,37 @@ test('acceptance hosts do not adopt the production visitor id', function () {
 
 test('unknown hosts do nothing', function () {
   let calls = 0;
+  const logs = [];
+  const originalLog = console.log;
+  console.log = function () {
+    logs.push(Array.prototype.slice.call(arguments).join(' '));
+  };
   const cryptoObj = {
     getRandomValues: function () {
       calls += 1;
       throw new Error('unknown host must not create an id');
     }
   };
-  ['example.com', 'intergamma.cloud', 'shop.gamma.nl'].forEach(function (host) {
-    const page = usePage(host, {
-      cookies: {_kbuid: VALID},
-      crypto: cryptoObj
+  try {
+    ['example.com', 'intergamma.cloud', 'shop.gamma.nl'].forEach(function (host) {
+      const page = usePage(host, {
+        cookies: {_kbuid: VALID},
+        crypto: cryptoObj
+      });
+      const id = install();
+      assert.strictEqual(id, '');
+      assert.strictEqual(page.doc.writes.length, 0);
+      assert.strictEqual(page.win.kbGetVisitorId(), '');
+      assert.strictEqual(page.doc.cookie, '_kbuid=' + VALID);
+      assert.ok(logs.some(function (line) {
+        return line.indexOf('Kickbite visitor id:') === 0 &&
+          line.indexOf(host) >= 0;
+      }), logs.join('\n'));
     });
-    const id = install();
-    assert.strictEqual(id, '');
-    assert.strictEqual(page.doc.writes.length, 0);
-    assert.strictEqual(page.win.kbGetVisitorId(), '');
-    assert.strictEqual(page.doc.cookie, '_kbuid=' + VALID);
-  });
-  assert.strictEqual(calls, 0);
+    assert.strictEqual(calls, 0);
+  } finally {
+    console.log = originalLog;
+  }
 });
 
 test('consent off sets the cookie with no OneTrust groups', function () {
@@ -385,6 +415,103 @@ test('repeated calls return the same id when the cookie cannot be stored', funct
   assert.ok(isVisitorId(first));
   assert.strictEqual(second, first);
   assert.strictEqual(calls, 1);
+});
+
+test('reads tracking-customerId and treats an empty value as logged out', function () {
+  const page = usePage('www.gamma.nl', {
+    cookies: {'tracking-customerId': 'loyalty-42'},
+    crypto: fillCrypto(0xff)
+  });
+  install();
+  assert.strictEqual(page.win.kbGetCustomerId(), 'loyalty-42');
+
+  const empty = usePage('karwei.nl', {
+    cookies: {'tracking-customerId': ''},
+    crypto: fillCrypto(0xff)
+  });
+  install();
+  assert.strictEqual(empty.win.kbGetCustomerId(), '');
+
+  const named = usePage('www.karwei.nl', {
+    cookies: {loyalty: 'abc'},
+    crypto: fillCrypto(0xff)
+  });
+  install({customerCookieName: 'loyalty'});
+  assert.strictEqual(named.win.kbGetCustomerId(), 'abc');
+});
+
+test('customer id is hidden when required consent is missing', function () {
+  const denied = usePage('www.gamma.nl', {
+    cookies: {'tracking-customerId': 'loyalty-42'},
+    groups: ',C0001,'
+  });
+  install({requireConsent: true});
+  assert.strictEqual(denied.win.kbGetCustomerId(), '');
+
+  const allowed = usePage('www.gamma.nl', {
+    cookies: {'tracking-customerId': 'loyalty-42'},
+    optanon: ',C0001,C0002,'
+  });
+  install({requireConsent: true});
+  assert.strictEqual(allowed.win.kbGetCustomerId(), 'loyalty-42');
+});
+
+test('OptanonActiveGroups matches the group id inside the comma list', function () {
+  const allowed = usePage('www.gamma.nl', {
+    crypto: fillCrypto(0xff),
+    optanon: ',C0002,'
+  });
+  assert.strictEqual(allowed.win.OnetrustActiveGroups, undefined);
+  assert.strictEqual(install({requireConsent: true}), FROM_CRYPTO);
+
+  const longer = usePage('karwei.nl', {
+    crypto: fillCrypto(0xff),
+    optanon: ',C0001,C00020,C0003,'
+  });
+  assert.strictEqual(install({requireConsent: true}), '');
+  assert.strictEqual(longer.doc.writes.length, 0);
+
+  const wrapped = usePage('gamma.nl', {
+    crypto: fillCrypto(0xff),
+    groups: 'C0001,C0004,C0003'
+  });
+  assert.strictEqual(install({requireConsent: true, consentGroup: ',C0004,'}), FROM_CRYPTO);
+});
+
+test('a same-page consent revoke drops the cached id and clears the cookie', function () {
+  const page = usePage('www.gamma.nl', {
+    crypto: fillCrypto(0xff),
+    groups: ',C0001,C0002,'
+  });
+  const id = install({requireConsent: true});
+  assert.strictEqual(page.win.kbGetVisitorId(), id);
+  page.win.OnetrustActiveGroups = ',C0001,';
+  assert.strictEqual(page.win.kbGetVisitorId(), '');
+  assert.ok(page.doc.cookie.indexOf(id) >= 0, page.doc.cookie);
+
+  page.win.dispatchEvent({type: 'OneTrustGroupsUpdated', detail: ['C0001']});
+  assert.strictEqual(page.win.kbGetVisitorId(), '');
+  const cleared = page.doc.writes[page.doc.writes.length - 1];
+  assert.ok(cleared.indexOf('_kbuid=;') === 0, cleared);
+  assert.ok(cleared.indexOf('max-age=0') >= 0, cleared);
+  assert.ok(cleared.indexOf('Domain=.gamma.nl') >= 0, cleared);
+  assert.strictEqual(page.doc.cookie.indexOf(id), -1, page.doc.cookie);
+
+  page.win.dispatchEvent({type: 'OneTrustGroupsUpdated', detail: ['C0001', 'C0002']});
+  assert.strictEqual(page.win.kbGetVisitorId(), id);
+});
+
+test('consent off keeps returning the id when OneTrust groups change', function () {
+  const page = usePage('www.gamma.nl', {
+    crypto: fillCrypto(0xff),
+    groups: ',C0002,'
+  });
+  const id = install();
+  assert.strictEqual(page.win.OnetrustActiveGroups, ',C0002,');
+  page.win.OnetrustActiveGroups = '';
+  page.win.dispatchEvent({type: 'OneTrustGroupsUpdated', detail: []});
+  assert.strictEqual(page.win.kbGetVisitorId(), id);
+  assert.strictEqual(page.doc.writes.length, 1);
 });
 
 test('cookie access errors are swallowed', function () {

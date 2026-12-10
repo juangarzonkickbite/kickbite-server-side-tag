@@ -14,14 +14,26 @@
  * set on the website" and Visitor ID event field to kbuid. x-kb-uid is the
  * other event key that tag accepts. Use the same key here and on the tag.
  *
- * Settings below are the only configuration. requireConsent is off, so the
- * cookie is set on every page. Set it to true to write only when the
- * OneTrust group is active. While that group is inactive,
- * window.kbGetVisitorId() returns ''. C0002 is a placeholder: confirm the
- * group id with the customer before turning the flag on.
- * Acceptance hosts use ACCEPTANCE_COOKIE_NAME so they do not adopt the
- * production _kbuid cookie from the parent domain. They are host-only; set
- * acceptanceHostOnly to false to use the parent Domain on those hosts too.
+ * Settings below are the only configuration. requireConsent is off by
+ * default, so existing installs set the visitor cookie on every page. Set
+ * requireConsent to true to write and return an id only while the OneTrust
+ * group is active. While that group is inactive, window.kbGetVisitorId()
+ * returns ''. C0002 is the analytics group Intergamma uses today. It is
+ * still a placeholder: confirm the group id with the customer before
+ * turning the flag on. A later OneTrustGroupsUpdated event that drops the
+ * group clears the cached id and the visitor cookie.
+ * window.kbGetCustomerId() reads tracking-customerId (or customerCookieName).
+ * An empty cookie means the visitor is logged out. Put that value on the
+ * event as customer_id. This script does not read FPID: that cookie is
+ * server-set and usually HttpOnly.
+ * Acceptance hosts, including www.acceptatie.*, use ACCEPTANCE_COOKIE_NAME
+ * so they do not adopt the production _kbuid cookie from the parent domain.
+ * They are host-only; set acceptanceHostOnly to false to use the parent
+ * Domain on those hosts too. A host that is not in the table logs once and
+ * does nothing.
+ * The max-age attribute is 400 days. Safari and iOS keep a script-set
+ * cookie for 7 days, and for 24 hours when the landing URL is decorated
+ * with an ad click id. A server-set FPID cookie can outlive that cap.
  *
  * Copyright 2026 Kickbite GmbH
  * Licensed under the Apache License, Version 2.0.
@@ -33,12 +45,19 @@
   // Acceptance hosts also receive the parent-domain _kbuid. A separate name
   // keeps that production id untouched.
   var ACCEPTANCE_COOKIE_NAME = '_kbuid_acc';
+  // Loyalty id on gamma.nl / karwei.nl. Empty when the visitor is logged out.
+  var CUSTOMER_COOKIE_NAME = 'tracking-customerId';
+  // 400 days as an attribute. Safari/iOS cap script-set cookies at 7 days
+  // (24 hours after a link-decorated ad click). FPID is the longer-lived
+  // server-set cookie; this file cannot read it when it is HttpOnly.
   var MAX_AGE = '34560000';
   var HEX = '0123456789abcdef';
   var VARIANT = '89ab';
 
-  // Placeholder. Confirm this OneTrust group id with the customer before use.
+  // Placeholder. Intergamma's analytics group is C0002 today. Confirm the
+  // id with the customer before setting requireConsent to true.
   var CONSENT_GROUP = 'C0002';
+  // Off by default. Existing installs set the visitor cookie on every page.
   var requireConsent = false;
 
   // Acceptance shops do not share the production parent cookie.
@@ -50,32 +69,63 @@
     'karwei.nl': '.karwei.nl',
     'www.karwei.nl': '.karwei.nl',
     'acceptatie.gamma.nl': '.gamma.nl',
+    'www.acceptatie.gamma.nl': '.gamma.nl',
     'acceptatie.karwei.nl': '.karwei.nl',
-    'acceptie.karwei.nl': '.karwei.nl'
+    'www.acceptatie.karwei.nl': '.karwei.nl',
+    'acceptie.karwei.nl': '.karwei.nl',
+    'www.acceptie.karwei.nl': '.karwei.nl'
   };
 
   var ACCEPTANCE_HOST = {
     'acceptatie.gamma.nl': true,
+    'www.acceptatie.gamma.nl': true,
     'acceptatie.karwei.nl': true,
-    'acceptie.karwei.nl': true
+    'www.acceptatie.karwei.nl': true,
+    'acceptie.karwei.nl': true,
+    'www.acceptie.karwei.nl': true
   };
+
+  var loggedUnknownHost = {};
 
   function install(overrides) {
     var cfg = configFrom(overrides);
     var win = currentWindow();
-    var cached = '';
+    var state = {cached: '', latestGroups: undefined};
     function getter() {
       try {
-        if (cached) return cached;
-        var value = ensureVisitorId(win, currentDocument(), cfg);
-        if (value) cached = value;
+        if (!consentGranted(win, cfg, state)) {
+          state.cached = '';
+          return '';
+        }
+        if (state.cached) return state.cached;
+        var value = ensureVisitorId(win, currentDocument(), cfg, state);
+        if (value) state.cached = value;
         return value;
       } catch (ignore) {
-        return cached || '';
+        try {
+          if (!consentGranted(win, cfg, state)) return '';
+        } catch (ignoreConsent) {}
+        return state.cached || '';
+      }
+    }
+    function customerGetter() {
+      try {
+        if (!win || !win.location) return '';
+        if (domainForHost(win.location.hostname, cfg) === null) return '';
+        if (!consentGranted(win, cfg, state)) return '';
+        return readCustomerId(currentDocument(), cfg);
+      } catch (ignore) {
+        return '';
       }
     }
     try {
-      if (win) win.kbGetVisitorId = getter;
+      if (win) {
+        win.kbGetVisitorId = getter;
+        win.kbGetCustomerId = customerGetter;
+        bindConsentListener(win, function (event) {
+          onConsentUpdated(win, cfg, state, event);
+        });
+      }
     } catch (ignore) {}
     return getter();
   }
@@ -84,13 +134,17 @@
     var cfg = {
       requireConsent: requireConsent,
       consentGroup: CONSENT_GROUP,
-      acceptanceHostOnly: acceptanceHostOnly
+      acceptanceHostOnly: acceptanceHostOnly,
+      customerCookieName: CUSTOMER_COOKIE_NAME
     };
     if (!overrides) return cfg;
     if (overrides.requireConsent !== undefined) cfg.requireConsent = !!overrides.requireConsent;
     if (overrides.consentGroup) cfg.consentGroup = String(overrides.consentGroup);
     if (overrides.acceptanceHostOnly !== undefined) {
       cfg.acceptanceHostOnly = !!overrides.acceptanceHostOnly;
+    }
+    if (overrides.customerCookieName) {
+      cfg.customerCookieName = String(overrides.customerCookieName);
     }
     return cfg;
   }
@@ -109,12 +163,40 @@
     return null;
   }
 
-  function ensureVisitorId(win, doc, cfg) {
+  function onConsentUpdated(win, cfg, state, event) {
+    try {
+      if (event && event.detail !== undefined && event.detail !== null && event.detail !== '') {
+        state.latestGroups = event.detail;
+      } else {
+        state.latestGroups = undefined;
+      }
+    } catch (ignore) {
+      state.latestGroups = undefined;
+    }
+    try {
+      if (!cfg.requireConsent) return;
+      if (!consentGranted(win, cfg, state)) {
+        state.cached = '';
+        clearVisitorCookie(win, currentDocument(), cfg);
+      } else {
+        state.cached = '';
+      }
+    } catch (ignore) {}
+  }
+
+  function bindConsentListener(win, onChange) {
+    if (!win || typeof win.addEventListener !== 'function') return;
+    try {
+      win.addEventListener('OneTrustGroupsUpdated', onChange);
+    } catch (ignore) {}
+  }
+
+  function ensureVisitorId(win, doc, cfg, state) {
     try {
       if (!win || !doc || !win.location) return '';
       var domain = domainForHost(win.location.hostname, cfg);
       if (domain === null) return '';
-      if (!consentGranted(win, cfg)) return '';
+      if (!consentGranted(win, cfg, state)) return '';
       var name = cookieNameForHost(win.location.hostname);
       var current = safeReadCookie(doc, name);
       var value = isVisitorId(current) ? current : createUuid();
@@ -150,24 +232,67 @@
     if (Object.prototype.hasOwnProperty.call(DOMAIN_BY_HOST, host)) {
       return DOMAIN_BY_HOST[host];
     }
+    logUnknownHost(host);
     return null;
   }
 
-  function consentGranted(win, cfg) {
-    if (!cfg.requireConsent) return true;
-    var groups;
+  function logUnknownHost(host) {
+    if (!host || loggedUnknownHost[host]) return;
+    loggedUnknownHost[host] = true;
     try {
-      groups = win.OnetrustActiveGroups;
-    } catch (ignore) {
-      return false;
+      if (typeof console !== 'undefined' && console && typeof console.log === 'function') {
+        console.log(
+          'Kickbite visitor id: host is not in the domain table, no cookie was set (' +
+          host + ')'
+        );
+      }
+    } catch (ignore) {}
+  }
+
+  function consentGranted(win, cfg, state) {
+    if (!cfg.requireConsent) return true;
+    var groups = readActiveGroups(win, state);
+    if (groups === undefined || groups === null || groups === '') return false;
+    return groupListHas(groups, cfg.consentGroup);
+  }
+
+  function readActiveGroups(win, state) {
+    if (state && state.latestGroups !== undefined) return state.latestGroups;
+    if (!win) return undefined;
+    var names = ['OnetrustActiveGroups', 'OptanonActiveGroups'];
+    var i;
+    for (i = 0; i < names.length; i++) {
+      try {
+        var value = win[names[i]];
+        if (value !== undefined && value !== null && value !== '') return value;
+      } catch (ignore) {}
     }
-    if (groups === undefined || groups === null) return false;
-    var parts = String(groups).split(',');
+    return undefined;
+  }
+
+  // OptanonActiveGroups is a comma-wrapped list such as ",C0001,C0002,".
+  // The group id matches one entry, so C0002 does not match C00020.
+  function groupListHas(groups, groupId) {
+    var wanted = stripEdgeCommas(trim(groupId));
+    if (!wanted) return false;
+    var parts;
+    if (typeof groups !== 'string' && groups && typeof groups.join === 'function') {
+      parts = groups;
+    } else {
+      parts = String(groups).split(',');
+    }
     var i;
     for (i = 0; i < parts.length; i++) {
-      if (trim(parts[i]) === cfg.consentGroup) return true;
+      if (stripEdgeCommas(trim(parts[i])) === wanted) return true;
     }
     return false;
+  }
+
+  function stripEdgeCommas(value) {
+    var s = value;
+    while (s.charAt(0) === ',') s = trim(s.substring(1));
+    while (s.length && s.charAt(s.length - 1) === ',') s = trim(s.substring(0, s.length - 1));
+    return s;
   }
 
   function readCookie(doc, name) {
@@ -188,6 +313,38 @@
       '; path=/; max-age=' + MAX_AGE + '; Secure; SameSite=Lax';
     if (domain) cookie += '; Domain=' + domain;
     doc.cookie = cookie;
+  }
+
+  function clearVisitorCookie(win, doc, cfg) {
+    try {
+      if (!win || !doc || !win.location) return;
+      var domain = domainForHost(win.location.hostname, cfg);
+      if (domain === null) return;
+      var name = cookieNameForHost(win.location.hostname);
+      var cookie = name + '=; path=/; max-age=0; Secure; SameSite=Lax';
+      if (domain) cookie += '; Domain=' + domain;
+      doc.cookie = cookie;
+    } catch (ignore) {}
+  }
+
+  function readCustomerId(doc, cfg) {
+    if (!doc || !cfg.customerCookieName) return '';
+    var value = safeReadCookie(doc, cfg.customerCookieName);
+    if (!value) return '';
+    return trim(decodeCookieValue(value));
+  }
+
+  function decodeCookieValue(value) {
+    var plus = '';
+    var i;
+    for (i = 0; i < value.length; i++) {
+      plus += value.charAt(i) === '+' ? ' ' : value.charAt(i);
+    }
+    try {
+      return decodeURIComponent(plus);
+    } catch (ignore) {
+      return value;
+    }
   }
 
   function createUuid() {
