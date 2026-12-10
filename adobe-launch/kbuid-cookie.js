@@ -165,11 +165,11 @@
 
   function onConsentUpdated(win, cfg, state, event) {
     try {
-      if (event && event.detail !== undefined && event.detail !== null && event.detail !== '') {
-        state.latestGroups = event.detail;
-      } else {
-        state.latestGroups = undefined;
-      }
+      var detail = event && event.detail;
+      // OneTrust's detail is the active group list. Anything else is ignored
+      // and the current OnetrustActiveGroups / OptanonActiveGroups are read.
+      if (isConsentDetail(detail)) state.latestGroups = detail;
+      else state.latestGroups = undefined;
     } catch (ignore) {
       state.latestGroups = undefined;
     }
@@ -182,6 +182,12 @@
         state.cached = '';
       }
     } catch (ignore) {}
+  }
+
+  function isConsentDetail(detail) {
+    if (typeof detail === 'string') return detail.length > 0;
+    if (detail && typeof detail.join === 'function') return true;
+    return false;
   }
 
   function bindConsentListener(win, onChange) {

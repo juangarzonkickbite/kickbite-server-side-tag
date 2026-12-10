@@ -85,6 +85,7 @@ function checkTemplate() {
     getEventData: true,
     getTimestampMillis: true,
     getType: true,
+    getContainerVersion: true,
     logToConsole: true,
     makeNumber: true,
     makeString: true,
@@ -185,8 +186,15 @@ function checkTemplate() {
   if (readme.indexOf('server-set') < 0 || readme.indexOf('FPID') < 0) {
     throw new Error('README must mention server-set FPID as the longer-lived id');
   }
-  if (readme.indexOf('1.849,00') < 0 || readme.indexOf('A net amount of 0 does not win') < 0) {
+  if (readme.indexOf('1.849,00') < 0 || readme.indexOf('0,999') < 0 ||
+      readme.indexOf('explicit net of 0') < 0) {
     throw new Error('README must document the revenue rule');
+  }
+  if (readme.indexOf('## Behaviour changes') < 0) {
+    throw new Error('README must describe behaviour changes for existing installs');
+  }
+  if (readme.indexOf('sent raw') < 0 && readme.indexOf('not hashed') < 0) {
+    throw new Error('README must say the new customer id is sent unhashed');
   }
   if (readme.indexOf('www.acceptatie.gamma.nl') < 0) {
     throw new Error('README must list www.acceptatie hosts');
@@ -284,6 +292,9 @@ function createRunner(templateCode) {
         if (encoding === 'hex') return digest.digest('hex');
         if (encoding === 'base64') return digest.digest('base64');
         return digest.digest('base64url');
+      },
+      getContainerVersion: function() {
+        return {debugMode: true, previewMode: true};
       },
       logToConsole: function() {},
       sendHttpRequest: function() {

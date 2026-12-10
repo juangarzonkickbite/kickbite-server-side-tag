@@ -501,6 +501,23 @@ test('a same-page consent revoke drops the cached id and clears the cookie', fun
   assert.strictEqual(page.win.kbGetVisitorId(), id);
 });
 
+test('a non-list OneTrust detail is ignored and the live groups are read', function () {
+  const page = usePage('www.gamma.nl', {
+    crypto: fillCrypto(0xff),
+    groups: ',C0001,C0002,'
+  });
+  const id = install({requireConsent: true});
+  assert.strictEqual(page.win.kbGetVisitorId(), id);
+  page.win.dispatchEvent({type: 'OneTrustGroupsUpdated', detail: {groups: ''}});
+  assert.strictEqual(page.win.kbGetVisitorId(), id);
+  assert.ok(page.doc.cookie.indexOf(id) >= 0, page.doc.cookie);
+  page.win.OnetrustActiveGroups = ',C0001,';
+  page.win.dispatchEvent({type: 'OneTrustGroupsUpdated', detail: 0});
+  assert.strictEqual(page.win.kbGetVisitorId(), '');
+  const cleared = page.doc.writes[page.doc.writes.length - 1];
+  assert.ok(cleared.indexOf('max-age=0') >= 0, cleared);
+});
+
 test('consent off keeps returning the id when OneTrust groups change', function () {
   const page = usePage('www.gamma.nl', {
     crypto: fillCrypto(0xff),
