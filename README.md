@@ -43,7 +43,7 @@ Amount rules:
 
 - A number is sent with `makeString` (`1.849` stays `1.849`, `1849.5` stays `1849.5`, `0` stays `0`).
 - A string of digits and at most one `.` is a decimal and is sent unchanged. `1.849`, `12.500`, `1.000`, `1849.00`, and `12.50` are not rewritten.
-- A string whose only separator is a comma is a decimal comma. `0,99` is `0.99`, `1,5` is `1.5`, `1849,50` is `1849.5`, and `0,999` is `0.999`. A comma alone is never a thousands separator, so `1,849` is `1.849`.
+- A string whose only separator is a comma is a decimal comma when the part after the comma is not exactly three digits. `0,99` is `0.99`, `1,5` is `1.5`, `12,50` is `12.5`, and `1849,50` is `1849.5`. A comma followed by exactly three digits is ambiguous, so `1,849`, `12,500`, and `1,000` fail the purchase.
 - Thousands are rewritten only when both `.` and `,` are present. The last separator is the decimal mark. `1.849,00` is `1849` and `1,849.00` is `1849`.
 - A leading or trailing `EUR` or `€` is removed first, and spaces are removed. `1.849,00 EUR` is `1849` and `1849,00 €` is `1849`. After that strip, a digits-and-dots string is still sent unchanged (`1.849 EUR` is `1.849`).
 
@@ -93,7 +93,7 @@ The tag uses the first id that applies. Leave every new field empty on an existi
 
 In read-only mode the tag sends the event and leaves cookies unchanged. Leave **Visitor ID event field** and both FPID fields empty on a normal same-domain container. If no id is available, read-only mode sends nothing and ends in success. Set-cookie mode still creates a new `_kbuid` when the cookie is missing.
 
-`_fbp`, `_ga`, and `_gcl_aw` are read from the cookie first. The event is used only when the cookie is missing. **Facebook browser id event field**, **Google Analytics id event field**, and **Google Ads cookie event field** are empty by default. Fill them with `fbp`, `ga`, and `gclaw` so Intergamma's event can supply those values after the cookie. `client_id` is not copied into `c.g`. The previous event keys (`fbp`, `_fbp`, `_ga`, `_gcl_aw`, and the other aliases already read by the tag) are still used when the cookie is absent.
+`_fbp`, `_ga`, and `_gcl_aw` are read from the cookie first. The event is used only when the cookie is missing. **Facebook browser id event field**, **Google Analytics id event field**, and **Google Ads cookie event field** are empty by default. Fill them with `fbp`, `ga`, and `gclaw` so Intergamma's event can supply those values after the cookie. When the `_ga` cookie is missing, `client_id` on the event is used for `c.g`. The previous event keys (`fbp`, `_fbp`, `_ga`, `_gcl_aw`, `client_id`, and the other aliases already read by the tag) are still used when the cookie is absent.
 
 The customer id inside `d` is **Hashed customer ID** when **Customer ID event field** and **Customer ID cookie** are both empty. That is the previous behaviour. For Intergamma, set the event field to `customer_id` and, if the container receives the cookie, the cookie name to `tracking-customerId`. `window.kbGetCustomerId()` reads `tracking-customerId` (change `customerCookieName` in the script if needed). An empty cookie means logged out. On the event, set `customer_id` to `window.kbGetCustomerId()`. An empty string on that event key omits `customer_id` and does not fall through. When the key is absent, the cookie is used, then Hashed customer ID. A customer id from these new fields is sent raw and is not hashed. The backend matches on that raw value. FPID is usually HttpOnly, so the Launch script cannot read it. Put it on the event from a page variable the server rendered, or let the tag read the `FPID` cookie when the request includes it.
 
@@ -108,7 +108,7 @@ In Preview on that container, the incoming request has no `_kbuid` cookie. The v
 An install that leaves every new field empty keeps the same payloads and the same success or failure status as before, with these exceptions:
 
 - An uppercase UUID in `_kbuid`, or in `kbuid` / `x-kb-uid` when that event field is set, is lowercased. A non-UUID `_kbuid` is still sent. It is ignored only when that event field holds a valid id.
-- `client_id` is not copied into `c.g`. Set **Google Analytics id event field** to `client_id` if that value should be used when the `_ga` cookie is missing. The `_ga` cookie still wins when it is present.
+- The `_ga` cookie still wins when it is present. When that cookie is missing, `client_id` on the event is used for `c.g`, as before.
 - `value` minus `shipping` below 0 is sent as `0` with a log line. A negative number is not sent.
 - An amount that contains a comma, or a trailing or leading `EUR` or `€`, is parsed. A digits-and-dots string such as `1.849` is unchanged. An explicit net of 0 still wins.
 - `transaction_id` still wins, including when it is a UUID. A checkout-token-shaped value is skipped only on `checkout_id`, `checkoutId`, `checkout_token`, or `checkoutToken`, and only when another one of those fields is a real order id.

@@ -77,43 +77,48 @@ function checkTemplate() {
   JSON.parse(section('___TEMPLATE_PARAMETERS___'));
 
   const code = section('___SANDBOXED_JS_FOR_SERVER___');
-  const allowed = {
-    JSON: true,
-    Math: true,
-    generateRandom: true,
-    getCookieValues: true,
-    getEventData: true,
-    getTimestampMillis: true,
-    getType: true,
-    getContainerVersion: true,
-    logToConsole: true,
-    makeNumber: true,
-    makeString: true,
-    parseUrl: true,
-    sendHttpRequest: true,
-    setCookie: true,
-    sha256Sync: true
+  // Empty string means the API needs no permission. Every other value is the
+  // server permission publicId that API requires.
+  const apiPermission = {
+    JSON: '',
+    Math: '',
+    generateRandom: '',
+    getCookieValues: 'get_cookies',
+    getEventData: 'read_event_data',
+    getTimestampMillis: '',
+    getType: '',
+    getContainerVersion: 'read_container_data',
+    logToConsole: 'logging',
+    makeNumber: '',
+    makeString: '',
+    parseUrl: '',
+    sendHttpRequest: 'send_http',
+    setCookie: 'set_cookies',
+    sha256Sync: ''
   };
-  const requirePattern = /require\('([^']+)'\)/g;
-  let requireMatch;
-  while ((requireMatch = requirePattern.exec(code))) {
-    if (!allowed[requireMatch[1]]) {
-      throw new Error('Unexpected API ' + requireMatch[1]);
-    }
-  }
-
   const permissions = JSON.parse(section('___SERVER_PERMISSIONS___'));
   const ids = permissions.map(function(entry) {
     return entry.instance.key.publicId;
   });
-  if (!equal(ids, [
-    'read_event_data',
-    'send_http',
-    'get_cookies',
-    'set_cookies',
-    'logging'
-  ])) {
-    throw new Error('Unexpected permissions: ' + ids.join(', '));
+  const usedApis = {};
+  const requirePattern = /require\('([^']+)'\)/g;
+  let requireMatch;
+  while ((requireMatch = requirePattern.exec(code))) {
+    const name = requireMatch[1];
+    if (!Object.prototype.hasOwnProperty.call(apiPermission, name)) {
+      throw new Error('Unexpected API ' + name);
+    }
+    usedApis[name] = true;
+    const permission = apiPermission[name];
+    if (permission && ids.indexOf(permission) < 0) {
+      throw new Error(name + ' is missing permission ' + permission);
+    }
+  }
+  const containerData = permissions.filter(function(entry) {
+    return entry.instance.key.publicId === 'read_container_data';
+  })[0];
+  if (!containerData || !containerData.instance.param || containerData.instance.param.length !== 0) {
+    throw new Error('read_container_data must be present with no configuration');
   }
 
   const blob = JSON.stringify(permissions);
@@ -186,7 +191,7 @@ function checkTemplate() {
   if (readme.indexOf('server-set') < 0 || readme.indexOf('FPID') < 0) {
     throw new Error('README must mention server-set FPID as the longer-lived id');
   }
-  if (readme.indexOf('1.849,00') < 0 || readme.indexOf('0,999') < 0 ||
+  if (readme.indexOf('1.849,00') < 0 || readme.indexOf('1,849') < 0 ||
       readme.indexOf('explicit net of 0') < 0) {
     throw new Error('README must document the revenue rule');
   }

@@ -148,7 +148,7 @@ ___TEMPLATE_PARAMETERS___
     "displayName": "Google Analytics id event field",
     "simpleValueType": true,
     "valueHint": "ga",
-    "help": "Leave empty. The _ga cookie is used first, then googleAnalyticsId, google_analytics_id, ga_client_id, ga_cookie, and _ga. client_id is not used. Set a key name, for example ga, to also read that event field after the cookie. The cookie still wins when both are present. Type the key name. Do not map a variable."
+    "help": "Leave empty. The _ga cookie is used first. When that cookie is missing, the tag reads googleAnalyticsId, google_analytics_id, ga_client_id, client_id, ga_cookie, and _ga, in that order. Set a key name, for example ga, to also read that event field after the cookie and before those aliases. The cookie still wins when both are present. Type the key name. Do not map a variable."
   },
   {
     "type": "TEXT",
@@ -313,7 +313,7 @@ function run() {
   const eventName = getIncomingEventName(eventData);
 
   if (!TRACKED_EVENTS[eventName]) {
-    log('Skipped event ' + eventName);
+    logDebug('Skipped event ' + eventName);
     return data.gtmOnSuccess();
   }
 
@@ -696,6 +696,7 @@ function getGoogleAnalyticsId(eventData) {
     'googleAnalyticsId',
     'google_analytics_id',
     'ga_client_id',
+    'client_id',
     'ga_cookie',
     '_ga'
   ]);
@@ -740,7 +741,7 @@ function getGoogleAdsCookie(eventData) {
 }
 
 // The cookie is checked by the caller. A configured event field is read only
-// when its name is filled in. client_id is not an automatic source.
+// when its name is filled in. client_id stays in the alias list, after the cookie.
 function eventAdvertisingId(eventData, paramName, aliases) {
   const field = setting(paramName, '');
   const seen = {};
@@ -935,13 +936,24 @@ function parseAmount(value) {
       normalized = replaceChar(body, ',', '');
     }
   } else if (comma >= 0) {
-    // A comma on its own is a decimal separator, including 0,999.
+    // 1,849 and 12,500 are ambiguous (a comma and exactly three digits).
+    // 12,50, 0,99, and 1,5 are decimal commas.
+    if (ambiguousComma(body)) return undefined;
     normalized = replaceChar(body, ',', '.');
   }
   if (!isDecimal(sign + normalized)) return undefined;
   const numeric = makeNumber(sign + normalized);
   if (numeric !== numeric) return undefined;
   return numeric;
+}
+
+function ambiguousComma(body) {
+  const comma = body.indexOf(',');
+  if (comma < 1 || body.indexOf(',', comma + 1) >= 0) return false;
+  const whole = body.substring(0, comma);
+  const frac = body.substring(comma + 1);
+  if (frac.length !== 3) return false;
+  return isDigits(whole) && isDigits(frac);
 }
 
 function stripCurrency(str) {
@@ -1307,6 +1319,16 @@ ___SERVER_PERMISSIONS___
     },
     "clientAnnotations": {
       "isEditedByUser": true
+    },
+    "isRequired": true
+  },
+  {
+    "instance": {
+      "key": {
+        "publicId": "read_container_data",
+        "versionId": "1"
+      },
+      "param": []
     },
     "isRequired": true
   }
@@ -2625,10 +2647,11 @@ scenarios:
     assertThat(revenue(1.849, '10', undefined)).isEqualTo('1.849');
     assertThat(revenue('0,99', undefined, undefined)).isEqualTo('0.99');
     assertThat(revenue('1,5', undefined, undefined)).isEqualTo('1.5');
-    assertThat(revenue('0,999', undefined, undefined)).isEqualTo('0.999');
+    assertThat(revenue('12,50', undefined, undefined)).isEqualTo('12.5');
     assertThat(revenue('1849,50', undefined, undefined)).isEqualTo('1849.5');
     assertThat(revenue('1.849,00 EUR', undefined, undefined)).isEqualTo('1849');
     assertThat(revenue('1849,00 €', undefined, undefined)).isEqualTo('1849');
+    assertThat(revenue('1,849.00', undefined, undefined)).isEqualTo('1849');
     assertThat(revenue(undefined, '199,00', '15,00')).isEqualTo('184');
     assertThat(revenue(undefined, 1849, undefined)).isEqualTo('1849');
 - name: An explicit net of 0 wins over value
@@ -3134,6 +3157,82 @@ scenarios:
       'Kickbite Server-Side Tag: Not sent: no valid visitor id'
     );
     assertApi('gtmOnSuccess').wasCalled();
+- name: client_id is used when the _ga cookie is missing
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.brand.com/shoes',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      client_id: '1536064294.1788203550'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      gaField: '',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).c).isEqualTo({
+      g: '1536064294.1788203550'
+    });
+- name: A comma followed by exactly three digits fails the purchase
+  code: |-
+    const eventData = {
+      event_name: 'purchase',
+      page_location: 'https://www.gamma.nl/checkout',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      transaction_id: 'GW-4',
+      net_value_wo_shipping: '1,849'
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return ['3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613'];
+      return [];
+    });
+    function fails(amount) {
+      eventData.net_value_wo_shipping = amount;
+      runCode({
+        appId: 'brand',
+        cookieMode: 'server',
+        requireAnalyticsConsent: false
+      });
+    }
+    fails('1,849');
+    fails('12,500');
+    fails('1,000');
+    fails('0,999');
+    assertApi('sendHttpRequest').wasNotCalled();
+    assertApi('gtmOnFailure').wasCalled();
+    assertApi('gtmOnSuccess').wasNotCalled();
 
 
 ___NOTES___
