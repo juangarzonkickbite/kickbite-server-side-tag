@@ -53,7 +53,25 @@ Set `_kbuid` in the browser yourself (for example in Adobe Launch):
 - HttpOnly: off
 - Domain: the website's root domain
 
-The tag then only reads that cookie. It does not create one and it does not refresh the expiry. An event with no `_kbuid` cookie is not sent. In Preview, the debug log says `Skipped, no _kbuid cookie in read-only mode`.
+The tag then only reads that cookie. It does not create one and it does not refresh the expiry. An event with no `_kbuid` cookie is not sent when **Visitor ID event field** is empty. In Preview, the debug log says `Skipped, no _kbuid cookie in read-only mode`.
+
+### Server container on a different domain (e.g. Adobe Launch)
+
+Some shops send events to a server container on another domain. Intergamma does this: the shops are gamma.nl and karwei.nl (acceptance: acceptatie.gamma.nl, acceptatie.karwei.nl, and acceptie.karwei.nl) and the server container runs on intergamma.cloud. The browser sends a gamma.nl or karwei.nl cookie only to that shop, so the container never receives `_kbuid`. With **Visitor ID event field** left empty, read-only mode skips every event.
+
+The container cannot write a cookie on the shop domain either. Adobe Launch has to set the cookie and put the same value on the event.
+
+1. Add `adobe-launch/kbuid-cookie.js` as an Adobe Launch custom code rule that runs on every page before events are sent. It creates `_kbuid` when the cookie is missing, keeps a valid value and renews the expiry, and replaces an invalid value. The value is a lowercase UUID version 4.
+2. On the rule that sends the event to the server container, add the visitor ID to the event payload as `kbuid`, from `window.kbGetVisitorId()`. `x-kb-uid` is the other key the tag accepts. Use the same name in the tag setting below.
+3. On the Kickbite tag, set **Visitor ID cookie** to **Only read a cookie set on the website** and **Visitor ID event field** to `kbuid`.
+
+The tag still prefers the `_kbuid` request cookie when one is present. When the cookie is missing and the event field holds a lowercase UUID version 4, that value is the visitor ID. In read-only mode the tag sends the event and leaves cookies unchanged, so it does not write a cookie on the container host. Leave **Visitor ID event field** empty on a normal same-domain container. Empty keeps the previous behaviour.
+
+The Launch script only acts on hosts in its domain table. gamma.nl and www.gamma.nl use `Domain=.gamma.nl`. karwei.nl and www.karwei.nl use `Domain=.karwei.nl`. Acceptance hosts are host-only unless you set `acceptanceHostOnly` to false at the top of the file. Any other host is left unchanged. Cookie attributes are path `/`, max-age `34560000` (400 days), Secure, and SameSite `Lax`.
+
+`requireConsent` is false, so the script sets the cookie without waiting for a consent signal. To wait for OneTrust, set `requireConsent` to true. The group id defaults to `C0002`. Confirm that id with Intergamma before turning the check on.
+
+In Preview on that container, the incoming request has no `_kbuid` cookie. The visitor id is the event's `kbuid`, and the tag leaves the container's cookies unchanged.
 
 ## Test in Preview
 
