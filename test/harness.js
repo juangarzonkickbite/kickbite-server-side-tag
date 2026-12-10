@@ -156,6 +156,18 @@ function checkTemplate() {
   if (!info.brand.thumbnail || info.brand.thumbnail.indexOf('data:image/png;base64,') !== 0) {
     throw new Error('Template thumbnail is missing');
   }
+  if (tpl.indexOf('Use this with read-only cookie mode when the container is on a different domain') < 0) {
+    throw new Error('Visitor ID event field help must mention read-only mode on another domain');
+  }
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  if (readme.indexOf('Same-domain container:') < 0 ||
+      readme.indexOf('Cross-domain container:') < 0 ||
+      readme.indexOf('matches the visitor cookie in the browser') < 0) {
+    throw new Error('Preview steps must distinguish same-domain and cross-domain');
+  }
+  if (readme.indexOf('That id is a placeholder: confirm it with the customer') < 0) {
+    throw new Error('README must say the OneTrust group id is a placeholder');
+  }
 }
 
 function eventKeysUsedByTemplate(code) {

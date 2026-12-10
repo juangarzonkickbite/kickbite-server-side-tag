@@ -14,9 +14,13 @@
  * set on the website" and Visitor ID event field to kbuid. x-kb-uid is the
  * other event key that tag accepts. Use the same key here and on the tag.
  *
- * Settings below are the only configuration. requireConsent is off. The
- * OneTrust group id C0002 still needs confirmation from Intergamma before
- * requireConsent is turned on. Acceptance hosts are host-only; set
+ * Settings below are the only configuration. requireConsent is off, so the
+ * cookie is set on every page. Set it to true to write only when the
+ * OneTrust group is active. While that group is inactive,
+ * window.kbGetVisitorId() returns ''. C0002 is a placeholder: confirm the
+ * group id with the customer before turning the flag on.
+ * Acceptance hosts use ACCEPTANCE_COOKIE_NAME so they do not adopt the
+ * production _kbuid cookie from the parent domain. They are host-only; set
  * acceptanceHostOnly to false to use the parent Domain on those hosts too.
  *
  * Copyright 2026 Kickbite GmbH
@@ -26,11 +30,14 @@
   'use strict';
 
   var COOKIE_NAME = '_kbuid';
+  // Acceptance hosts also receive the parent-domain _kbuid. A separate name
+  // keeps that production id untouched.
+  var ACCEPTANCE_COOKIE_NAME = '_kbuid_acc';
   var MAX_AGE = '34560000';
   var HEX = '0123456789abcdef';
   var VARIANT = '89ab';
 
-  // Confirm this OneTrust group id with Intergamma before use.
+  // Placeholder. Confirm this OneTrust group id with the customer before use.
   var CONSENT_GROUP = 'C0002';
   var requireConsent = false;
 
@@ -56,11 +63,15 @@
   function install(overrides) {
     var cfg = configFrom(overrides);
     var win = currentWindow();
+    var cached = '';
     function getter() {
       try {
-        return ensureVisitorId(win, currentDocument(), cfg);
+        if (cached) return cached;
+        var value = ensureVisitorId(win, currentDocument(), cfg);
+        if (value) cached = value;
+        return value;
       } catch (ignore) {
-        return '';
+        return cached || '';
       }
     }
     try {
@@ -103,11 +114,12 @@
       if (!win || !doc || !win.location) return '';
       var domain = domainForHost(win.location.hostname, cfg);
       if (domain === null) return '';
-      if (!consentGranted(win, cfg)) return validOrEmpty(safeReadCookie(doc));
-      var current = safeReadCookie(doc);
+      if (!consentGranted(win, cfg)) return '';
+      var name = cookieNameForHost(win.location.hostname);
+      var current = safeReadCookie(doc, name);
       var value = isVisitorId(current) ? current : createUuid();
       try {
-        writeCookie(doc, value, domain);
+        writeCookie(doc, name, value, domain);
       } catch (ignoreWrite) {}
       return value;
     } catch (ignore) {
@@ -115,12 +127,18 @@
     }
   }
 
-  function safeReadCookie(doc) {
+  function safeReadCookie(doc, name) {
     try {
-      return readCookie(doc);
+      return readCookie(doc, name);
     } catch (ignore) {
       return '';
     }
+  }
+
+  function cookieNameForHost(hostname) {
+    var host = String(hostname || '').toLowerCase();
+    if (ACCEPTANCE_HOST[host]) return ACCEPTANCE_COOKIE_NAME;
+    return COOKIE_NAME;
   }
 
   function domainForHost(hostname, cfg) {
@@ -147,20 +165,16 @@
     var parts = String(groups).split(',');
     var i;
     for (i = 0; i < parts.length; i++) {
-      if (parts[i] === cfg.consentGroup) return true;
+      if (trim(parts[i]) === cfg.consentGroup) return true;
     }
     return false;
   }
 
-  function validOrEmpty(value) {
-    return isVisitorId(value) ? value : '';
-  }
-
-  function readCookie(doc) {
+  function readCookie(doc, name) {
     var raw = doc.cookie;
     if (!raw) return '';
     var parts = String(raw).split(';');
-    var prefix = COOKIE_NAME + '=';
+    var prefix = name + '=';
     var i;
     for (i = 0; i < parts.length; i++) {
       var part = trim(parts[i]);
@@ -169,8 +183,8 @@
     return '';
   }
 
-  function writeCookie(doc, value, domain) {
-    var cookie = COOKIE_NAME + '=' + value +
+  function writeCookie(doc, name, value, domain) {
+    var cookie = name + '=' + value +
       '; path=/; max-age=' + MAX_AGE + '; Secure; SameSite=Lax';
     if (domain) cookie += '; Domain=' + domain;
     doc.cookie = cookie;

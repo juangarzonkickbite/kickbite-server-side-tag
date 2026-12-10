@@ -100,7 +100,7 @@ ___TEMPLATE_PARAMETERS___
     "displayName": "Visitor ID event field",
     "simpleValueType": true,
     "valueHint": "kbuid",
-    "help": "Leave empty to use only the _kbuid cookie. When that cookie is missing, the tag reads this event-data key. The only accepted names are kbuid and x-kb-uid. The value must be a lowercase UUID version 4, the same shape this tag creates. In read-only cookie mode the tag does not set a cookie from this value. Type the key name. Do not map a variable."
+    "help": "Leave empty to use only the _kbuid cookie. Use this with read-only cookie mode when the container is on a different domain from the shop. When the _kbuid cookie is missing, the tag reads this event-data key. The only accepted names are kbuid and x-kb-uid. The value must be a lowercase UUID version 4, the same shape this tag creates. In read-only cookie mode the tag does not set a cookie from this value. Type the key name. Do not map a variable."
   },
   {
     "type": "TEXT",

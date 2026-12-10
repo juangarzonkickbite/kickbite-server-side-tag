@@ -20,32 +20,86 @@ function restore() {
   else global.document = saved.document;
 }
 
-function createDocument(initial) {
-  const store = {};
+function hostOf(hostname) {
+  return String(hostname || '').toLowerCase();
+}
+
+function domainBase(domainAttr) {
+  const domain = String(domainAttr || '').toLowerCase();
+  return domain.charAt(0) === '.' ? domain.substring(1) : domain;
+}
+
+// Host-only cookies are visible only on the host that set them.
+// A Domain attribute is visible on that domain and its subdomains.
+function cookieVisible(cookie, hostname) {
+  const host = hostOf(hostname);
+  if (!cookie.domain) return cookie.host === host;
+  const base = domainBase(cookie.domain);
+  return host === base || host.slice(-(base.length + 1)) === '.' + base;
+}
+
+function createDocument(hostname, initial) {
+  const cookies = [];
   const writes = [];
+  let currentHost = hostOf(hostname);
+
+  function upsert(name, value, domain, host) {
+    for (let i = 0; i < cookies.length; i++) {
+      const cookie = cookies[i];
+      const sameDomain = cookie.domain === domain;
+      const sameHost = domain || cookie.host === host;
+      if (cookie.name === name && sameDomain && sameHost) {
+        cookie.value = value;
+        return;
+      }
+    }
+    cookies.push({name: name, value: value, domain: domain, host: host});
+  }
+
   if (initial) {
     Object.keys(initial).forEach(function (name) {
-      store[name] = initial[name];
+      const spec = initial[name];
+      if (spec && typeof spec === 'object') {
+        upsert(name, spec.value, spec.domain || '', spec.host || currentHost);
+      } else {
+        upsert(name, spec, '', currentHost);
+      }
     });
   }
+
   const doc = {};
   Object.defineProperty(doc, 'cookie', {
     configurable: true,
     get: function () {
-      return Object.keys(store).map(function (name) {
-        return name + '=' + store[name];
-      }).join('; ');
+      const visible = [];
+      cookies.forEach(function (cookie) {
+        if (cookieVisible(cookie, currentHost)) {
+          visible.push(cookie.name + '=' + cookie.value);
+        }
+      });
+      return visible.join('; ');
     },
     set: function (str) {
       writes.push(String(str));
-      const first = String(str).split(';')[0];
+      const parts = String(str).split(';');
+      const first = parts[0];
       const eq = first.indexOf('=');
       const name = first.substring(0, eq).replace(/^\s+|\s+$/g, '');
       const value = first.substring(eq + 1);
-      store[name] = value;
+      let domain = '';
+      for (let i = 1; i < parts.length; i++) {
+        const attr = parts[i].replace(/^\s+|\s+$/g, '');
+        if (attr.toLowerCase().indexOf('domain=') === 0) {
+          domain = attr.substring(attr.indexOf('=') + 1).replace(/^\s+|\s+$/g, '');
+        }
+      }
+      upsert(name, value, domain, currentHost);
     }
   });
   doc.writes = writes;
+  doc.setHost = function (host) {
+    currentHost = hostOf(host);
+  };
   return doc;
 }
 
@@ -65,7 +119,8 @@ function isVisitorId(value) {
 
 function usePage(hostname, options) {
   const opts = options || {};
-  const doc = opts.document || createDocument(opts.cookies);
+  const doc = opts.document || createDocument(hostname, opts.cookies);
+  if (doc.setHost) doc.setHost(hostname);
   const win = {
     location: {hostname: hostname},
     OnetrustActiveGroups: opts.groups
@@ -100,11 +155,9 @@ test('creates a lowercase UUID v4 when the cookie is missing', function () {
   assert.strictEqual(id, FROM_CRYPTO);
   assert.ok(isVisitorId(id));
   assert.strictEqual(page.win.kbGetVisitorId(), FROM_CRYPTO);
-  assert.strictEqual(page.doc.writes.length, 2);
+  assert.strictEqual(page.doc.writes.length, 1);
   assert.ok(page.doc.writes[0].indexOf('_kbuid=' + FROM_CRYPTO) === 0, page.doc.writes[0]);
-  assert.ok(page.doc.writes[1].indexOf('_kbuid=' + FROM_CRYPTO) === 0, page.doc.writes[1]);
   assertCookieShape(page.doc.writes[0], '.gamma.nl');
-  assertCookieShape(page.doc.writes[1], '.gamma.nl');
 });
 
 test('uses window.crypto.getRandomValues when the global crypto object is missing', function () {
@@ -149,7 +202,7 @@ test('keeps a valid cookie and renews the expiry', function () {
   assert.ok(page.doc.writes[0].indexOf('_kbuid=' + VALID) === 0, page.doc.writes[0]);
   assertCookieShape(page.doc.writes[0], '.gamma.nl');
   assert.strictEqual(page.win.kbGetVisitorId(), VALID);
-  assert.strictEqual(page.doc.writes.length, 2);
+  assert.strictEqual(page.doc.writes.length, 1);
   assert.ok(page.doc.cookie.indexOf('other=keep') >= 0, page.doc.cookie);
 });
 
@@ -185,6 +238,7 @@ test('acceptance hosts are host-only by default', function () {
     const page = usePage(host, {crypto: fillCrypto(0xff)});
     const id = install();
     assert.strictEqual(id, FROM_CRYPTO);
+    assert.ok(page.doc.writes[0].indexOf('_kbuid_acc=' + FROM_CRYPTO) === 0, page.doc.writes[0]);
     assertCookieShape(page.doc.writes[0], '');
   });
 });
@@ -192,10 +246,42 @@ test('acceptance hosts are host-only by default', function () {
 test('acceptance hosts can use the parent domain when configured', function () {
   const page = usePage('acceptatie.gamma.nl', {crypto: fillCrypto(0xff)});
   install({acceptanceHostOnly: false});
+  assert.ok(page.doc.writes[0].indexOf('_kbuid_acc=') === 0, page.doc.writes[0]);
   assertCookieShape(page.doc.writes[0], '.gamma.nl');
   const karwei = usePage('acceptie.karwei.nl', {crypto: fillCrypto(0xff)});
   install({acceptanceHostOnly: false});
+  assert.ok(karwei.doc.writes[0].indexOf('_kbuid_acc=') === 0, karwei.doc.writes[0]);
   assertCookieShape(karwei.doc.writes[0], '.karwei.nl');
+});
+
+test('acceptance hosts do not adopt the production visitor id', function () {
+  const PROD = '11111111-1111-4111-8111-111111111111';
+  const cases = [
+    {host: 'acceptatie.gamma.nl', shop: 'www.gamma.nl', domain: '.gamma.nl'},
+    {host: 'acceptatie.karwei.nl', shop: 'www.karwei.nl', domain: '.karwei.nl'},
+    {host: 'acceptie.karwei.nl', shop: 'karwei.nl', domain: '.karwei.nl'}
+  ];
+  cases.forEach(function (entry) {
+    const jar = createDocument(entry.shop);
+    jar.cookie = '_kbuid=' + PROD + '; path=/; max-age=34560000; Secure; SameSite=Lax; Domain=' + entry.domain;
+    jar.cookie = 'shop_only=1';
+    jar.setHost(entry.host);
+    assert.ok(jar.cookie.indexOf('_kbuid=' + PROD) >= 0, jar.cookie);
+    assert.strictEqual(jar.cookie.indexOf('shop_only='), -1, jar.cookie);
+
+    const before = jar.writes.length;
+    const page = usePage(entry.host, {document: jar, crypto: fillCrypto(0xff)});
+    const id = install();
+    const written = page.doc.writes[before];
+    assert.notStrictEqual(id, PROD);
+    assert.strictEqual(id, FROM_CRYPTO);
+    assert.ok(written.indexOf('_kbuid_acc=' + FROM_CRYPTO) === 0, written);
+    assertCookieShape(written, '');
+
+    jar.setHost(entry.shop);
+    assert.ok(jar.cookie.indexOf('_kbuid=' + PROD) >= 0, jar.cookie);
+    assert.strictEqual(jar.cookie.indexOf('_kbuid_acc='), -1, jar.cookie);
+  });
 });
 
 test('unknown hosts do nothing', function () {
@@ -252,6 +338,10 @@ test('consent on sets the cookie only when the OneTrust group is present', funct
   const exact = usePage('karwei.nl', {crypto: fillCrypto(0xff), groups: 'C0002'});
   assert.strictEqual(install({requireConsent: true, consentGroup: 'C0002'}), FROM_CRYPTO);
   assert.strictEqual(exact.doc.writes.length, 1);
+
+  const spaced = usePage('gamma.nl', {crypto: fillCrypto(0xff), groups: ', C0001 , C0002 ,'});
+  assert.strictEqual(install({requireConsent: true}), FROM_CRYPTO);
+  assert.strictEqual(spaced.doc.writes.length, 1);
 });
 
 test('consent on leaves an existing cookie in place', function () {
@@ -259,9 +349,10 @@ test('consent on leaves an existing cookie in place', function () {
     cookies: {_kbuid: VALID},
     groups: ',C0001,'
   });
-  assert.strictEqual(install({requireConsent: true}), VALID);
+  assert.strictEqual(install({requireConsent: true}), '');
   assert.strictEqual(valid.doc.writes.length, 0);
-  assert.strictEqual(valid.win.kbGetVisitorId(), VALID);
+  assert.strictEqual(valid.win.kbGetVisitorId(), '');
+  assert.ok(valid.doc.cookie.indexOf('_kbuid=' + VALID) >= 0, valid.doc.cookie);
 
   const invalid = usePage('www.gamma.nl', {
     cookies: {_kbuid: 'not-a-uuid'},
@@ -271,6 +362,29 @@ test('consent on leaves an existing cookie in place', function () {
   assert.strictEqual(install({requireConsent: true}), '');
   assert.strictEqual(invalid.doc.writes.length, 0);
   assert.strictEqual(invalid.doc.cookie, '_kbuid=not-a-uuid');
+});
+
+test('repeated calls return the same id when the cookie cannot be stored', function () {
+  let calls = 0;
+  const cryptoObj = {
+    getRandomValues: function (buf) {
+      calls += 1;
+      for (let i = 0; i < buf.length; i++) buf[i] = calls;
+      return buf;
+    }
+  };
+  const doc = {};
+  Object.defineProperty(doc, 'cookie', {
+    configurable: true,
+    get: function () { return ''; },
+    set: function () { throw new Error('cookie blocked'); }
+  });
+  const page = usePage('www.gamma.nl', {document: doc, crypto: cryptoObj});
+  const first = install();
+  const second = page.win.kbGetVisitorId();
+  assert.ok(isVisitorId(first));
+  assert.strictEqual(second, first);
+  assert.strictEqual(calls, 1);
 });
 
 test('cookie access errors are swallowed', function () {
