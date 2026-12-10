@@ -77,42 +77,48 @@ function checkTemplate() {
   JSON.parse(section('___TEMPLATE_PARAMETERS___'));
 
   const code = section('___SANDBOXED_JS_FOR_SERVER___');
-  const allowed = {
-    JSON: true,
-    Math: true,
-    generateRandom: true,
-    getCookieValues: true,
-    getEventData: true,
-    getTimestampMillis: true,
-    getType: true,
-    logToConsole: true,
-    makeNumber: true,
-    makeString: true,
-    parseUrl: true,
-    sendHttpRequest: true,
-    setCookie: true,
-    sha256Sync: true
+  // Empty string means the API needs no permission. Every other value is the
+  // server permission publicId that API requires.
+  const apiPermission = {
+    JSON: '',
+    Math: '',
+    generateRandom: '',
+    getCookieValues: 'get_cookies',
+    getEventData: 'read_event_data',
+    getTimestampMillis: '',
+    getType: '',
+    getContainerVersion: 'read_container_data',
+    logToConsole: 'logging',
+    makeNumber: '',
+    makeString: '',
+    parseUrl: '',
+    sendHttpRequest: 'send_http',
+    setCookie: 'set_cookies',
+    sha256Sync: ''
   };
-  const requirePattern = /require\('([^']+)'\)/g;
-  let requireMatch;
-  while ((requireMatch = requirePattern.exec(code))) {
-    if (!allowed[requireMatch[1]]) {
-      throw new Error('Unexpected API ' + requireMatch[1]);
-    }
-  }
-
   const permissions = JSON.parse(section('___SERVER_PERMISSIONS___'));
   const ids = permissions.map(function(entry) {
     return entry.instance.key.publicId;
   });
-  if (!equal(ids, [
-    'read_event_data',
-    'send_http',
-    'get_cookies',
-    'set_cookies',
-    'logging'
-  ])) {
-    throw new Error('Unexpected permissions: ' + ids.join(', '));
+  const usedApis = {};
+  const requirePattern = /require\('([^']+)'\)/g;
+  let requireMatch;
+  while ((requireMatch = requirePattern.exec(code))) {
+    const name = requireMatch[1];
+    if (!Object.prototype.hasOwnProperty.call(apiPermission, name)) {
+      throw new Error('Unexpected API ' + name);
+    }
+    usedApis[name] = true;
+    const permission = apiPermission[name];
+    if (permission && ids.indexOf(permission) < 0) {
+      throw new Error(name + ' is missing permission ' + permission);
+    }
+  }
+  const containerData = permissions.filter(function(entry) {
+    return entry.instance.key.publicId === 'read_container_data';
+  })[0];
+  if (!containerData || !containerData.instance.param || containerData.instance.param.length !== 0) {
+    throw new Error('read_container_data must be present with no configuration');
   }
 
   const blob = JSON.stringify(permissions);
@@ -120,10 +126,18 @@ function checkTemplate() {
     throw new Error('HTTP permission is missing the Kickbite endpoint');
   }
   if (blob.indexOf('http://') >= 0) throw new Error('Insecure HTTP permission');
-  ['"_kbuid"', '"_fbp"', '"_ga"', '"_gcl_aw"'].forEach(function(name) {
+  ['"_kbuid"', '"_fbp"', '"_ga"', '"_gcl_aw"', '"FPID"', '"tracking-customerId"'].forEach(function(name) {
     if (blob.indexOf(name) < 0) throw new Error('Missing cookie permission ' + name);
   });
-  if (blob.indexOf('"debug"') < 0) throw new Error('Logging is not limited to debug');
+  const logging = permissions.filter(function(entry) {
+    return entry.instance.key.publicId === 'logging';
+  })[0];
+  const loggingEnv = logging.instance.param.filter(function(param) {
+    return param.key === 'environments';
+  })[0];
+  if (!loggingEnv || loggingEnv.value.string !== 'all') {
+    throw new Error('Logging must run in every environment, not only debug');
+  }
 
   const eventPermission = permissions.filter(function(entry) {
     return entry.instance.key.publicId === 'read_event_data';
@@ -159,6 +173,9 @@ function checkTemplate() {
   if (tpl.indexOf('Use this with read-only cookie mode when the container is on a different domain') < 0) {
     throw new Error('Visitor ID event field help must mention read-only mode on another domain');
   }
+  if (tpl.indexOf('cannot set a cookie on gamma.nl') < 0) {
+    throw new Error('Cookie domain help must say the container cannot set the shop cookie');
+  }
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   if (readme.indexOf('Same-domain container:') < 0 ||
       readme.indexOf('Cross-domain container:') < 0 ||
@@ -167,6 +184,28 @@ function checkTemplate() {
   }
   if (readme.indexOf('That id is a placeholder: confirm it with the customer') < 0) {
     throw new Error('README must say the OneTrust group id is a placeholder');
+  }
+  if (readme.indexOf('7 days') < 0 || readme.indexOf('24 hours') < 0) {
+    throw new Error('README must describe the Safari script-cookie cap');
+  }
+  if (readme.indexOf('server-set') < 0 || readme.indexOf('FPID') < 0) {
+    throw new Error('README must mention server-set FPID as the longer-lived id');
+  }
+  if (readme.indexOf('1.849,00') < 0 || readme.indexOf('1,849') < 0 ||
+      readme.indexOf('explicit net of 0') < 0) {
+    throw new Error('README must document the revenue rule');
+  }
+  if (readme.indexOf('## Behaviour changes') < 0) {
+    throw new Error('README must describe behaviour changes for existing installs');
+  }
+  if (readme.indexOf('sent raw') < 0 && readme.indexOf('not hashed') < 0) {
+    throw new Error('README must say the new customer id is sent unhashed');
+  }
+  if (readme.indexOf('www.acceptatie.gamma.nl') < 0) {
+    throw new Error('README must list www.acceptatie hosts');
+  }
+  if (readme.indexOf('Not sent: no valid visitor id') < 0) {
+    throw new Error('README must document the missing visitor id failure');
   }
 }
 
@@ -258,6 +297,9 @@ function createRunner(templateCode) {
         if (encoding === 'hex') return digest.digest('hex');
         if (encoding === 'base64') return digest.digest('base64');
         return digest.digest('base64url');
+      },
+      getContainerVersion: function() {
+        return {debugMode: true, previewMode: true};
       },
       logToConsole: function() {},
       sendHttpRequest: function() {

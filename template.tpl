@@ -91,8 +91,8 @@ ___TEMPLATE_PARAMETERS___
     "name": "cookieDomain",
     "displayName": "Cookie domain",
     "simpleValueType": true,
-    "valueHint": ".gamma.nl",
-    "help": "Leave empty to use the website root domain. Set a domain, for example .gamma.nl, only when the cookie must use that exact domain."
+    "valueHint": "auto",
+    "help": "Leave empty. The cookie is set for the domain of the request that hit this container. A value only works when it matches that request. A container on intergamma.cloud cannot set a cookie on gamma.nl or karwei.nl. For that setup, leave this empty and pass the visitor id on the event."
   },
   {
     "type": "TEXT",
@@ -100,14 +100,78 @@ ___TEMPLATE_PARAMETERS___
     "displayName": "Visitor ID event field",
     "simpleValueType": true,
     "valueHint": "kbuid",
-    "help": "Leave empty to use only the _kbuid cookie. Use this with read-only cookie mode when the container is on a different domain from the shop. When the _kbuid cookie is missing, the tag reads this event-data key. The only accepted names are kbuid and x-kb-uid. The value must be a lowercase UUID version 4, the same shape this tag creates. In read-only cookie mode the tag does not set a cookie from this value. Type the key name. Do not map a variable."
+    "help": "Leave empty to use only the _kbuid cookie. Use this with read-only cookie mode when the container is on a different domain from the shop. When the _kbuid cookie is missing or invalid, the tag reads this event-data key. The only accepted names are kbuid and x-kb-uid. The value must be a lowercase UUID version 4, the same shape this tag creates. In read-only cookie mode the tag does not set a cookie from this value. Type the key name. Do not map a variable."
+  },
+  {
+    "type": "TEXT",
+    "name": "fpidField",
+    "displayName": "FPID event field",
+    "simpleValueType": true,
+    "valueHint": "fpid",
+    "help": "Leave empty on an existing install. Set fpid or FPID to use that event-data key as the visitor id. The value must look like FPID2.2... (not a UUID). When this field or the FPID cookie is set, a valid FPID is preferred over _kbuid. An invalid FPID with no other id fails the tag. Type the key name. Do not map a variable."
+  },
+  {
+    "type": "TEXT",
+    "name": "fpidCookie",
+    "displayName": "FPID cookie",
+    "simpleValueType": true,
+    "valueHint": "FPID",
+    "help": "Leave empty to ignore the FPID cookie. The only accepted name is FPID. Used when the event has no valid FPID. The cookie is read on the container host, so a gamma.nl FPID does not arrive at intergamma.cloud unless the event carries it."
+  },
+  {
+    "type": "TEXT",
+    "name": "customerIdField",
+    "displayName": "Customer ID event field",
+    "simpleValueType": true,
+    "valueHint": "customer_id",
+    "help": "Leave empty to keep the previous behaviour: only Hashed customer ID is sent. Set customer_id or customerId to read that event-data key. The value is sent raw and is not hashed. An empty string means the visitor is logged out and customer_id is omitted. When the key is absent, the tag uses the customer cookie, then Hashed customer ID. Type the key name. Do not map a variable."
+  },
+  {
+    "type": "TEXT",
+    "name": "customerIdCookie",
+    "displayName": "Customer ID cookie",
+    "simpleValueType": true,
+    "valueHint": "tracking-customerId",
+    "help": "Leave empty to skip the customer cookie. The only accepted name is tracking-customerId. Used when the customer id event field is empty or its key is absent. The value is sent raw and is not hashed. An empty cookie is ignored. The shop cookie does not reach a container on another domain; put the id on the event instead."
+  },
+  {
+    "type": "TEXT",
+    "name": "fbpField",
+    "displayName": "Facebook browser id event field",
+    "simpleValueType": true,
+    "valueHint": "fbp",
+    "help": "Leave empty. The _fbp cookie is used first, then the same event keys as before (facebookId, facebook_id, fbp, _fbp). Set a key name, for example fbp, to also read that event field after the cookie. The cookie still wins when both are present. Type the key name. Do not map a variable."
+  },
+  {
+    "type": "TEXT",
+    "name": "gaField",
+    "displayName": "Google Analytics id event field",
+    "simpleValueType": true,
+    "valueHint": "ga",
+    "help": "Leave empty. The _ga cookie is used first. When that cookie is missing, the tag reads googleAnalyticsId, google_analytics_id, ga_client_id, client_id, ga_cookie, and _ga, in that order. Set a key name, for example ga, to also read that event field after the cookie and before those aliases. The cookie still wins when both are present. Type the key name. Do not map a variable."
+  },
+  {
+    "type": "TEXT",
+    "name": "gclawField",
+    "displayName": "Google Ads cookie event field",
+    "simpleValueType": true,
+    "valueHint": "gclaw",
+    "help": "Leave empty. The _gcl_aw cookie is used first, then _gcl_aw, googleAdsCookie, and google_ads_cookie on the event. Set a key name, for example gclaw, to also read that event field after the cookie. The cookie still wins when both are present. Type the key name. Do not map a variable."
+  },
+  {
+    "type": "TEXT",
+    "name": "consentField",
+    "displayName": "Consent event field",
+    "simpleValueType": true,
+    "valueHint": "analytics_consent",
+    "help": "Leave empty to use only the Google consent signals. Used only when Require analytics consent is checked. Accepted names are analytics_consent and kb_consent. granted, true, or 1 allows the hit. denied, false, or 0 blocks it. When the key is absent on the event, the Google signals are used. A hit with no signal is still sent. Type the key name. Do not map a variable."
   },
   {
     "type": "TEXT",
     "name": "customerId",
     "displayName": "Hashed customer ID",
     "simpleValueType": true,
-    "help": "Optional. A customer ID that is already a SHA-256 hash. This tag does not hash it again. Map a variable that is empty when the visitor is not logged in."
+    "help": "Optional fallback, sent as-is and not hashed again. Used only when the customer id event field is absent and the customer cookie is empty. Map a variable that is empty when the visitor is not logged in. A value that is already a SHA-256 hash stays a hash."
   },
   {
     "type": "CHECKBOX",
@@ -115,7 +179,7 @@ ___TEMPLATE_PARAMETERS___
     "checkboxText": "Require analytics consent",
     "simpleValueType": true,
     "defaultValue": false,
-    "help": "Leave this unchecked to send every tracked event. When checked, the tag sets no cookie and sends nothing only if analytics consent is explicitly denied. A hit with no consent signal is still sent."
+    "help": "Leave this unchecked to send every tracked event. When checked, the tag sets no cookie and sends nothing only if analytics consent is explicitly denied, either by a Google signal or by the consent event field. A hit with no consent signal is still sent."
   }
 ]
 
@@ -132,6 +196,7 @@ const getCookieValues = require('getCookieValues');
 const getEventData = require('getEventData');
 const getTimestampMillis = require('getTimestampMillis');
 const getType = require('getType');
+const getContainerVersion = require('getContainerVersion');
 const logToConsole = require('logToConsole');
 const makeNumber = require('makeNumber');
 const makeString = require('makeString');
@@ -152,9 +217,16 @@ const sha256Sync = require('sha256Sync');
 //   setting value, included only when it is set, and is not hashed again.
 // - cid and cr are added only on purchase. The old tag sent them empty on
 //   other events; the guides say they are purchase only.
-// - uid is the _kbuid cookie when the request has one. Otherwise, if Visitor
-//   ID event field is kbuid or x-kb-uid and that value is a lowercase UUID
-//   version 4, uid is that value. Other event-data identifiers are not read.
+// - uid is a configured FPID when that field is set and the value is valid.
+//   Otherwise uid is the _kbuid cookie. An uppercase UUID is lowercased. A
+//   non-UUID cookie is sent as-is unless the visitor id event field holds a
+//   valid UUID. With no cookie, set-cookie mode creates a UUID. Read-only
+//   mode with no id ends in success. An invalid configured FPID and no other
+//   id fails the tag.
+// - customer_id inside d is Hashed customer ID when the new customer fields
+//   are empty. When Customer ID event field is set, that event value is sent
+//   raw and is not hashed. An empty string omits the id. When the key is
+//   absent, the customer cookie is used, then Hashed customer ID.
 
 const ENDPOINT = 'https://tr.kickbite.io/tr';
 const COOKIE_NAME = '_kbuid';
@@ -224,7 +296,16 @@ const EVENT_KEYS = [
   'googleAdsCookie',
   'google_ads_cookie',
   'kbuid',
-  'x-kb-uid'
+  'x-kb-uid',
+  'customer_id',
+  'customerId',
+  'fpid',
+  'FPID',
+  'analytics_consent',
+  'kb_consent',
+  'ga',
+  'gclaw',
+  'gcl_aw'
 ];
 
 function run() {
@@ -232,7 +313,7 @@ function run() {
   const eventName = getIncomingEventName(eventData);
 
   if (!TRACKED_EVENTS[eventName]) {
-    log('Skipped event ' + eventName);
+    logDebug('Skipped event ' + eventName);
     return data.gtmOnSuccess();
   }
 
@@ -265,18 +346,23 @@ function run() {
     }
   }
 
-  const existingUid = cookieValue(COOKIE_NAME);
-  let uid = existingUid;
-  if (!uid) uid = visitorIdFromEvent(eventData);
+  const resolved = resolveVisitorId(eventData);
+  let uid = resolved.uid;
   if (!uid) {
+    if (resolved.fpidInvalid) {
+      log('Not sent: FPID is configured but invalid');
+      return data.gtmOnFailure();
+    }
     if (data.cookieMode === 'client') {
-      log('Skipped, no _kbuid cookie in read-only mode');
+      log('Not sent: no valid visitor id');
       return data.gtmOnSuccess();
     }
     uid = createUuid();
+    resolved.refreshCookie = true;
+    resolved.source = 'new';
   }
 
-  if (data.cookieMode !== 'client') {
+  if (data.cookieMode !== 'client' && resolved.refreshCookie) {
     setCookie(COOKIE_NAME, uid, {
       domain: cleanString(data.cookieDomain) || 'auto',
       path: '/',
@@ -285,7 +371,8 @@ function run() {
       sameSite: 'lax',
       httpOnly: false
     });
-    log(existingUid ? 'Visitor cookie refreshed' : 'Visitor cookie set');
+    logDebug(resolved.source === 'cookie' || resolved.source === 'raw' ?
+      'Visitor cookie refreshed' : 'Visitor cookie set');
   }
 
   const timestamp = getEventTimestampMillis(eventData);
@@ -298,7 +385,7 @@ function run() {
   if (userAgent) {
     device.ua = userAgent;
   }
-  const customerId = cleanString(data.customerId);
+  const customerId = getCustomerId(eventData);
   if (customerId) {
     device.customer_id = customerId;
   }
@@ -366,6 +453,19 @@ function log(message) {
   logToConsole('Kickbite Server-Side Tag: ' + message);
 }
 
+// Success lines stay in preview. Failures and skips use log() and are
+// visible in every environment.
+function logDebug(message) {
+  if (!inDebug()) return;
+  log(message);
+}
+
+function inDebug() {
+  const version = getContainerVersion();
+  if (!version || getType(version) !== 'object') return false;
+  return version.debugMode === true || version.previewMode === true;
+}
+
 function createUuid() {
   return hex(8) + '-' + hex(4) + '-4' + hex(3) + '-' +
     VARIANT.charAt(Math.floor(generateRandom(0, 3))) + hex(3) + '-' + hex(12);
@@ -380,9 +480,85 @@ function hex(n) {
 }
 
 function cookieValue(name) {
+  if (!cookieReadable(name)) {
+    log('Cookie is not permitted: ' + name);
+    return '';
+  }
   const values = getCookieValues(name);
   if (getType(values) !== 'array' || values.length < 1) return '';
   return cleanString(values[0]);
+}
+
+function cookieReadable(name) {
+  return name === '_kbuid' || name === '_fbp' || name === '_ga' ||
+    name === '_gcl_aw' || name === 'FPID' || name === 'tracking-customerId';
+}
+
+function resolveVisitorId(eventData) {
+  const fpid = readFpid(eventData);
+  if (fpid.uid) {
+    return {uid: fpid.uid, source: 'fpid', refreshCookie: false, fpidInvalid: false};
+  }
+
+  const rawCookie = cookieValue(COOKIE_NAME);
+  const cookieUid = canonicalVisitorId(rawCookie);
+  if (cookieUid) {
+    return {uid: cookieUid, source: 'cookie', refreshCookie: true, fpidInvalid: false};
+  }
+
+  const fromEvent = visitorIdFromEvent(eventData);
+  if (rawCookie && fromEvent) {
+    log('Ignored invalid _kbuid cookie');
+    return {uid: fromEvent, source: 'event', refreshCookie: true, fpidInvalid: false};
+  }
+
+  // A non-empty cookie that is not a UUID is sent as-is, which is what an
+  // install that does not set the new fields already did. It is ignored
+  // only when the event carries a valid visitor id.
+  if (rawCookie) {
+    return {uid: rawCookie, source: 'raw', refreshCookie: true, fpidInvalid: false};
+  }
+
+  if (fromEvent) {
+    return {uid: fromEvent, source: 'event', refreshCookie: true, fpidInvalid: false};
+  }
+  return {uid: '', source: '', refreshCookie: false, fpidInvalid: fpid.invalid};
+}
+
+function readFpid(eventData) {
+  let invalid = false;
+  const field = setting('fpidField', '');
+  if (field) {
+    if (field !== 'fpid' && field !== 'FPID') {
+      log('FPID event field must be fpid or FPID');
+      invalid = true;
+    } else {
+      const value = cleanString(eventData[field]);
+      if (value) {
+        if (isFpid(value)) {
+          logDebug('Visitor ID read from FPID event data');
+          return {uid: value, invalid: false};
+        }
+        log('FPID from event data was ignored');
+        invalid = true;
+      }
+    }
+  }
+
+  const cookieName = setting('fpidCookie', '');
+  if (!cookieName) return {uid: '', invalid: invalid};
+  if (cookieName !== 'FPID') {
+    log('FPID cookie name must be FPID');
+    return {uid: '', invalid: true};
+  }
+  const fromCookie = cookieValue(cookieName);
+  if (!fromCookie) return {uid: '', invalid: invalid};
+  if (!isFpid(fromCookie)) {
+    log('FPID cookie was ignored');
+    return {uid: '', invalid: true};
+  }
+  logDebug('Visitor ID read from FPID cookie');
+  return {uid: fromCookie, invalid: false};
 }
 
 function visitorIdFromEvent(eventData) {
@@ -392,14 +568,70 @@ function visitorIdFromEvent(eventData) {
     log('Visitor ID event field must be kbuid or x-kb-uid');
     return '';
   }
-  const value = cleanString(eventData[field]);
-  if (!value) return '';
-  if (!isVisitorId(value)) {
-    log('Visitor ID from event data was ignored');
+  const value = canonicalVisitorId(eventData[field]);
+  if (!value) {
+    if (cleanString(eventData[field])) log('Visitor ID from event data was ignored');
     return '';
   }
-  log('Visitor ID read from event data');
+  logDebug('Visitor ID read from event data');
   return value;
+}
+
+function canonicalVisitorId(value) {
+  const raw = cleanString(value);
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  if (!isVisitorId(lower)) return '';
+  return lower;
+}
+
+// FPID2.<generation>.<payload>, for example FPID2.2.AbCdEfGhIj.1700000000.
+function isFpid(value) {
+  if (getType(value) !== 'string' || value.length < 16 || value.length > 2000) return false;
+  if (value.substring(0, 6) !== 'FPID2.') return false;
+  const rest = value.substring(6);
+  const dot = rest.indexOf('.');
+  if (dot < 1) return false;
+  if (!isDigits(rest.substring(0, dot))) return false;
+  const payload = rest.substring(dot + 1);
+  if (payload.length < 8) return false;
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charAt(i);
+    const ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+      (ch >= '0' && ch <= '9') || ch === '.' || ch === '-' || ch === '_' ||
+      ch === '%' || ch === '+' || ch === '/' || ch === '=';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function getCustomerId(eventData) {
+  const field = setting('customerIdField', '');
+  if (field) {
+    if (field !== 'customer_id' && field !== 'customerId') {
+      log('Customer ID event field must be customer_id or customerId');
+    } else if (eventData[field] !== undefined) {
+      // Present and empty means logged out. Do not fall through.
+      return cleanString(eventData[field]);
+    }
+  }
+
+  const cookieName = setting('customerIdCookie', '');
+  if (cookieName) {
+    if (cookieName !== 'tracking-customerId') {
+      log('Customer ID cookie name must be tracking-customerId');
+    } else {
+      const fromCookie = cookieValue(cookieName);
+      if (fromCookie) return fromCookie;
+    }
+  }
+  return cleanString(data.customerId);
+}
+
+function setting(paramName, fallback) {
+  const value = data[paramName];
+  if (value === undefined || value === null) return fallback;
+  return cleanString(value);
 }
 
 function isVisitorId(value) {
@@ -446,10 +678,13 @@ function getAdvertisingIds(eventData) {
 }
 
 function getFacebookBrowserId(eventData) {
-  if (eventData.facebookId) return cleanString(eventData.facebookId);
-  if (eventData.facebook_id) return cleanString(eventData.facebook_id);
-  if (eventData.fbp) return cleanString(eventData.fbp);
-  if (eventData._fbp) return cleanString(eventData._fbp);
+  const direct = eventAdvertisingId(eventData, 'fbpField', [
+    'facebookId',
+    'facebook_id',
+    'fbp',
+    '_fbp'
+  ]);
+  if (direct) return direct;
   if (getType(eventData.common_cookie) === 'object' && eventData.common_cookie._fbp) {
     return cleanString(eventData.common_cookie._fbp);
   }
@@ -457,12 +692,15 @@ function getFacebookBrowserId(eventData) {
 }
 
 function getGoogleAnalyticsId(eventData) {
-  if (eventData.googleAnalyticsId) return cleanString(eventData.googleAnalyticsId);
-  if (eventData.google_analytics_id) return cleanString(eventData.google_analytics_id);
-  if (eventData.ga_client_id) return cleanString(eventData.ga_client_id);
-  if (eventData.client_id) return cleanString(eventData.client_id);
-  if (eventData.ga_cookie) return cleanString(eventData.ga_cookie);
-  if (eventData._ga) return cleanString(eventData._ga);
+  const direct = eventAdvertisingId(eventData, 'gaField', [
+    'googleAnalyticsId',
+    'google_analytics_id',
+    'ga_client_id',
+    'client_id',
+    'ga_cookie',
+    '_ga'
+  ]);
+  if (direct) return direct;
   if (getType(eventData.common_cookie) === 'object' && eventData.common_cookie._ga) {
     return cleanString(eventData.common_cookie._ga);
   }
@@ -490,13 +728,48 @@ function gclidFromPageUrl(pageUrl) {
 }
 
 function getGoogleAdsCookie(eventData) {
-  if (eventData._gcl_aw) return cleanString(eventData._gcl_aw);
-  if (eventData.googleAdsCookie) return cleanString(eventData.googleAdsCookie);
-  if (eventData.google_ads_cookie) return cleanString(eventData.google_ads_cookie);
+  const direct = eventAdvertisingId(eventData, 'gclawField', [
+    '_gcl_aw',
+    'googleAdsCookie',
+    'google_ads_cookie'
+  ]);
+  if (direct) return direct;
   if (getType(eventData.common_cookie) === 'object' && eventData.common_cookie._gcl_aw) {
     return cleanString(eventData.common_cookie._gcl_aw);
   }
   return '';
+}
+
+// The cookie is checked by the caller. A configured event field is read only
+// when its name is filled in. client_id stays in the alias list, after the cookie.
+function eventAdvertisingId(eventData, paramName, aliases) {
+  const field = setting(paramName, '');
+  const seen = {};
+  const order = [];
+  if (field) {
+    if (!eventKeyListed(field)) log('Event field is not permitted: ' + field);
+    else {
+      seen[field] = true;
+      order.push(field);
+    }
+  }
+  for (let i = 0; i < aliases.length; i++) {
+    if (seen[aliases[i]]) continue;
+    seen[aliases[i]] = true;
+    order.push(aliases[i]);
+  }
+  for (let i = 0; i < order.length; i++) {
+    const value = cleanString(eventData[order[i]]);
+    if (value) return value;
+  }
+  return '';
+}
+
+function eventKeyListed(key) {
+  for (let i = 0; i < EVENT_KEYS.length; i++) {
+    if (EVENT_KEYS[i] === key) return true;
+  }
+  return false;
 }
 
 function getPageUrl(eventData) {
@@ -520,52 +793,200 @@ function getReferrer(eventData) {
 }
 
 function getConversionId(eventData) {
-  return cleanString(
-    eventData.transaction_id ||
-    eventData.order_id ||
-    eventData.orderId ||
-    eventData.order_name ||
-    eventData.orderName ||
-    eventData.checkout_id ||
-    eventData.checkoutId ||
-    eventData.checkout_token ||
-    eventData.checkoutToken ||
-    ''
-  );
+  const orderKeys = ['transaction_id', 'order_id', 'orderId', 'order_name', 'orderName'];
+  const checkoutKeys = ['checkout_id', 'checkoutId', 'checkout_token', 'checkoutToken'];
+  for (let i = 0; i < orderKeys.length; i++) {
+    const value = cleanString(eventData[orderKeys[i]]);
+    if (value) return value;
+  }
+  let token = '';
+  for (let i = 0; i < checkoutKeys.length; i++) {
+    const value = cleanString(eventData[checkoutKeys[i]]);
+    if (!value) continue;
+    if (looksLikeCheckoutToken(value)) {
+      if (!token) token = value;
+      continue;
+    }
+    return value;
+  }
+  return token;
+}
+
+// A checkout token is a UUID, a long hex string that contains a letter a-f,
+// or a long token without hyphens that contains a letter. A numeric order id
+// is not a token, so it wins when both are present.
+function looksLikeCheckoutToken(value) {
+  if (canonicalVisitorId(value)) return true;
+  if (value.length >= 20 && hasHexLetter(value) && isHex(value)) return true;
+  if (value.length >= 32 && value.indexOf('-') < 0 && hasLetter(value) && isTokenChars(value)) {
+    return true;
+  }
+  return false;
+}
+
+function hasHexLetter(value) {
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charAt(i);
+    if ((ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) return true;
+  }
+  return false;
+}
+
+function hasLetter(value) {
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charAt(i);
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) return true;
+  }
+  return false;
+}
+
+function isHex(value) {
+  if (!value) return false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charAt(i);
+    const ok = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function isTokenChars(value) {
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charAt(i);
+    const ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+      (ch >= '0' && ch <= '9') || ch === '_' || ch === '+' || ch === '/' || ch === '=';
+    if (!ok) return false;
+  }
+  return true;
 }
 
 function getConversionRevenue(eventData) {
-  const net = firstDefined(
+  const netRaw = firstDefined(
     eventData.net_value_wo_shipping,
     eventData.netValueWoShipping
   );
-  if (net !== undefined) return formatRevenue(net);
+  // An explicit net, including 0, wins. A free order stays 0.
+  if (netRaw !== undefined) return formatAmount(netRaw);
 
-  if (eventData.value === undefined || eventData.value === null || eventData.value === '') {
-    return '';
-  }
-  if (eventData.shipping === undefined || eventData.shipping === null || eventData.shipping === '') {
-    return formatRevenue(eventData.value);
-  }
+  if (!hasAmount(eventData.value)) return '';
+  if (!hasAmount(eventData.shipping)) return formatAmount(eventData.value);
 
-  const gross = makeNumber(eventData.value);
-  const shipping = makeNumber(eventData.shipping);
-  if (gross !== gross || shipping !== shipping) return '';
-  return formatRevenue(Math.round((gross - shipping) * 100) / 100);
+  const gross = parseAmount(eventData.value);
+  const shipping = parseAmount(eventData.shipping);
+  // A shipping value that does not parse fails the purchase.
+  if (gross === undefined || shipping === undefined) return '';
+  const netOfShipping = Math.round((gross - shipping) * 100) / 100;
+  if (netOfShipping < 0) {
+    log('Revenue clamped to 0 because value minus shipping was negative');
+    return '0';
+  }
+  return formatNumeric(netOfShipping);
 }
 
-function formatRevenue(value) {
+function hasAmount(value) {
+  return value !== undefined && value !== null && value !== '';
+}
+
+function formatAmount(value) {
   if (value === undefined || value === null || value === '') return '';
+  if (getType(value) === 'number') return formatNumeric(value);
 
-  if (getType(value) === 'string') {
-    const trimmed = cleanString(value);
-    if (isDecimal(trimmed)) return trimmed;
+  const trimmed = cleanString(value);
+  if (!trimmed) return '';
+  // Digits and dots only, including 1.849 and 12.500, are sent unchanged.
+  if (isDecimal(trimmed)) return trimmed;
+
+  const stripped = stripCurrency(trimmed);
+  if (stripped && isDecimal(stripped)) return stripped;
+  const parsed = parseAmount(trimmed);
+  if (parsed === undefined) return '';
+  return formatNumeric(parsed);
+}
+
+function formatNumeric(numeric) {
+  if (numeric !== numeric) return '';
+  if (numeric === 0) return '0';
+  return makeString(numeric);
+}
+
+function parseAmount(value) {
+  if (getType(value) === 'number') {
+    if (value !== value) return undefined;
+    return value;
   }
+  const stripped = stripCurrency(cleanString(value));
+  if (!stripped) return undefined;
+  let sign = '';
+  let body = stripped;
+  if (body.charAt(0) === '-') {
+    sign = '-';
+    body = body.substring(1);
+  } else if (body.charAt(0) === '+') {
+    body = body.substring(1);
+  }
+  if (!body) return undefined;
 
-  const numericValue = makeNumber(value);
-  if (numericValue === 0) return '0';
-  if (numericValue !== numericValue || (!numericValue && numericValue !== 0)) return '';
-  return makeString(numericValue);
+  const dot = body.indexOf('.');
+  const comma = body.indexOf(',');
+  let normalized = body;
+  if (dot >= 0 && comma >= 0) {
+    if (body.lastIndexOf(',') > body.lastIndexOf('.')) {
+      normalized = replaceChar(replaceChar(body, '.', ''), ',', '.');
+    } else {
+      normalized = replaceChar(body, ',', '');
+    }
+  } else if (comma >= 0) {
+    // 1,849 and 12,500 are ambiguous (a comma and exactly three digits).
+    // 12,50, 0,99, and 1,5 are decimal commas.
+    if (ambiguousComma(body)) return undefined;
+    normalized = replaceChar(body, ',', '.');
+  }
+  if (!isDecimal(sign + normalized)) return undefined;
+  const numeric = makeNumber(sign + normalized);
+  if (numeric !== numeric) return undefined;
+  return numeric;
+}
+
+function ambiguousComma(body) {
+  const comma = body.indexOf(',');
+  if (comma < 1 || body.indexOf(',', comma + 1) >= 0) return false;
+  const whole = body.substring(0, comma);
+  const frac = body.substring(comma + 1);
+  if (frac.length !== 3) return false;
+  return isDigits(whole) && isDigits(frac);
+}
+
+function stripCurrency(str) {
+  if (!str) return '';
+  let s = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charAt(i);
+    if (ch === ' ' || ch === '\u00a0' || ch === '\t') continue;
+    s += ch;
+  }
+  if (s.length >= 3 && s.substring(s.length - 3) === 'EUR') s = s.substring(0, s.length - 3);
+  else if (s.length >= 3 && s.substring(0, 3) === 'EUR') s = s.substring(3);
+  if (s.charAt(s.length - 1) === '\u20ac') s = s.substring(0, s.length - 1);
+  if (s.charAt(0) === '\u20ac') s = s.substring(1);
+  return s;
+}
+
+function replaceChar(str, from, to) {
+  let out = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charAt(i);
+    out += ch === from ? to : ch;
+  }
+  return out;
+}
+
+function isDigits(str) {
+  if (!str) return false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charAt(i);
+    if (ch < '0' || ch > '9') return false;
+  }
+  return true;
 }
 
 function isDecimal(str) {
@@ -613,6 +1034,10 @@ function getEventTimestampMillis(eventData) {
 // G1<ad_storage><analytics_storage>, so the analytics bit is the fourth
 // character. The tag blocks only on an explicit denial. No signal is allowed.
 function analyticsDenied(eventData) {
+  const flag = eventConsent(eventData);
+  if (flag === true) return false;
+  if (flag === false) return true;
+
   const direct = consentBit(eventData.analytics_storage);
   if (direct === true) return false;
   if (direct === false) return true;
@@ -635,9 +1060,20 @@ function analyticsDenied(eventData) {
   return false;
 }
 
+function eventConsent(eventData) {
+  const field = setting('consentField', '');
+  if (!field) return undefined;
+  if (field !== 'analytics_consent' && field !== 'kb_consent') {
+    log('Consent event field must be analytics_consent or kb_consent');
+    return undefined;
+  }
+  if (eventData[field] === undefined) return undefined;
+  return consentBit(eventData[field]);
+}
+
 function consentBit(value) {
-  if (value === true || value === 'granted') return true;
-  if (value === false || value === 'denied') return false;
+  if (value === true || value === 'granted' || value === '1' || value === 1) return true;
+  if (value === false || value === 'denied' || value === '0' || value === 0) return false;
   return undefined;
 }
 
@@ -728,6 +1164,15 @@ ___SERVER_PERMISSIONS___
               {"type": 1, "string": "google_ads_cookie"},
               {"type": 1, "string": "kbuid"},
               {"type": 1, "string": "x-kb-uid"},
+              {"type": 1, "string": "customer_id"},
+              {"type": 1, "string": "customerId"},
+              {"type": 1, "string": "fpid"},
+              {"type": 1, "string": "FPID"},
+              {"type": 1, "string": "analytics_consent"},
+              {"type": 1, "string": "kb_consent"},
+              {"type": 1, "string": "ga"},
+              {"type": 1, "string": "gclaw"},
+              {"type": 1, "string": "gcl_aw"},
               {"type": 1, "string": "consent_state.analytics_storage"},
               {"type": 1, "string": "common_cookie._fbp"},
               {"type": 1, "string": "common_cookie._ga"},
@@ -804,7 +1249,9 @@ ___SERVER_PERMISSIONS___
               {"type": 1, "string": "_kbuid"},
               {"type": 1, "string": "_fbp"},
               {"type": 1, "string": "_ga"},
-              {"type": 1, "string": "_gcl_aw"}
+              {"type": 1, "string": "_gcl_aw"},
+              {"type": 1, "string": "FPID"},
+              {"type": 1, "string": "tracking-customerId"}
             ]
           }
         }
@@ -865,13 +1312,23 @@ ___SERVER_PERMISSIONS___
           "key": "environments",
           "value": {
             "type": 1,
-            "string": "debug"
+            "string": "all"
           }
         }
       ]
     },
     "clientAnnotations": {
       "isEditedByUser": true
+    },
+    "isRequired": true
+  },
+  {
+    "instance": {
+      "key": {
+        "publicId": "read_container_data",
+        "versionId": "1"
+      },
+      "param": []
     },
     "isRequired": true
   }
@@ -1070,7 +1527,7 @@ scenarios:
     assertApi('sendHttpRequest').wasNotCalled();
     assertApi('generateRandom').wasNotCalled();
     assertApi('logToConsole').wasCalledWith(
-      'Kickbite Server-Side Tag: Skipped, no _kbuid cookie in read-only mode'
+      'Kickbite Server-Side Tag: Not sent: no valid visitor id'
     );
     assertApi('gtmOnSuccess').wasCalled();
     assertApi('gtmOnFailure').wasNotCalled();
@@ -1687,7 +2144,7 @@ scenarios:
       page_location: 'https://www.gamma.nl/',
       ip_override: '203.0.113.10',
       user_agent: 'Mozilla/5.0',
-      kbuid: '3F6C2A9E-8B41-4D7A-9C25-71E0B4D8A613'
+      kbuid: 'not-a-uuid'
     };
     mock('getEventData', function(keyPath) {
       const parts = keyPath.split('.');
@@ -1712,13 +2169,13 @@ scenarios:
       'Kickbite Server-Side Tag: Visitor ID from event data was ignored'
     );
     assertApi('logToConsole').wasCalledWith(
-      'Kickbite Server-Side Tag: Skipped, no _kbuid cookie in read-only mode'
+      'Kickbite Server-Side Tag: Not sent: no valid visitor id'
     );
     assertApi('gtmOnSuccess').wasCalled();
     assertApi('gtmOnFailure').wasNotCalled();
 - name: Invalid event visitor id is replaced in set-cookie mode
   code: |-
-    const eventUid = '3F6C2A9E-8B41-4D7A-9C25-71E0B4D8A613';
+    const eventUid = 'not-a-uuid';
     const eventData = {
       event_name: 'page_view',
       page_location: 'https://www.gamma.nl/',
@@ -1826,7 +2283,7 @@ scenarios:
     assertApi('sendHttpRequest').wasNotCalled();
     assertApi('generateRandom').wasNotCalled();
     assertApi('logToConsole').wasCalledWith(
-      'Kickbite Server-Side Tag: Skipped, no _kbuid cookie in read-only mode'
+      'Kickbite Server-Side Tag: Not sent: no valid visitor id'
     );
     assertApi('gtmOnSuccess').wasCalled();
     assertApi('gtmOnFailure').wasNotCalled();
@@ -1862,9 +2319,920 @@ scenarios:
       'Kickbite Server-Side Tag: Visitor ID event field must be kbuid or x-kb-uid'
     );
     assertApi('logToConsole').wasCalledWith(
-      'Kickbite Server-Side Tag: Skipped, no _kbuid cookie in read-only mode'
+      'Kickbite Server-Side Tag: Not sent: no valid visitor id'
     );
     assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
+- name: Customer id from the event is sent and an empty value is omitted
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.gamma.nl/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      customer_id: 'loyalty-42'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      if (name === 'tracking-customerId') return ['stale-cookie'];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      customerIdField: 'customer_id',
+      customerId: 'from-setting',
+      requireAnalyticsConsent: false
+    });
+    let device = require('JSON').parse(require('JSON').parse(sent.body).d);
+    assertThat(device[0].customer_id).isEqualTo('loyalty-42');
+    eventData.customer_id = '';
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      customerIdField: 'customer_id',
+      customerId: 'from-setting',
+      requireAnalyticsConsent: false
+    });
+    device = require('JSON').parse(require('JSON').parse(sent.body).d);
+    assertThat(device[0].customer_id).isEqualTo(undefined);
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Customer id cookie is the fallback when the event field is absent
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.gamma.nl/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      if (name === 'tracking-customerId') return ['loyalty-7'];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      customerIdCookie: 'tracking-customerId',
+      customerId: 'from-setting',
+      requireAnalyticsConsent: false
+    });
+    const device = require('JSON').parse(require('JSON').parse(sent.body).d);
+    assertThat(device[0].customer_id).isEqualTo('loyalty-7');
+- name: FPID event value is the visitor id and a UUID is still required for kbuid
+  code: |-
+    const fpid = 'FPID2.2.AbCdEfGhIjKlMnOp.1700000000';
+    const eventUid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.gamma.nl/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      fpid: fpid,
+      kbuid: eventUid
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function() { return []; });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      fpidField: 'fpid',
+      visitorIdField: 'kbuid',
+      requireAnalyticsConsent: false
+    });
+    assertApi('setCookie').wasNotCalled();
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(fpid);
+    eventData.fpid = 'FPID2.2.short';
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      fpidField: 'fpid',
+      visitorIdField: 'kbuid',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(eventUid);
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: FPID from event data was ignored'
+    );
+    eventData.fpid = fpid;
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      fpidField: '',
+      visitorIdField: 'kbuid',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(eventUid);
+- name: FPID cookie is used when the event has no FPID
+  code: |-
+    const fpid = 'FPID2.2.AbCdEfGhIjKlMnOp.1700000000';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.karwei.nl/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === 'FPID') return [fpid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      fpidCookie: 'FPID',
+      requireAnalyticsConsent: false
+    });
+    assertApi('setCookie').wasNotCalled();
+    assertApi('generateRandom').wasNotCalled();
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(fpid);
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: Visitor ID read from FPID cookie'
+    );
+- name: Invalid FPID and no other id fails read-only mode
+  code: |-
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.gamma.nl/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      fpid: 'not-an-fpid'
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function() { return []; });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      fpidField: 'fpid',
+      requireAnalyticsConsent: false
+    });
+    assertApi('sendHttpRequest').wasNotCalled();
+    assertApi('gtmOnFailure').wasCalled();
+    assertApi('gtmOnSuccess').wasNotCalled();
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: Not sent: FPID is configured but invalid'
+    );
+- name: A malformed _kbuid cookie does not beat a valid event id
+  code: |-
+    const eventUid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.gamma.nl/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      kbuid: eventUid
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return ['not-a-uuid'];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      visitorIdField: 'kbuid',
+      requireAnalyticsConsent: false
+    });
+    assertApi('setCookie').wasNotCalled();
+    assertApi('generateRandom').wasNotCalled();
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(eventUid);
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: Ignored invalid _kbuid cookie'
+    );
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      visitorIdField: 'kbuid',
+      requireAnalyticsConsent: false
+    });
+    assertApi('setCookie').wasCalledWith('_kbuid', eventUid, {
+      domain: 'auto',
+      path: '/',
+      'max-age': 34560000,
+      secure: true,
+      sameSite: 'lax',
+      httpOnly: false
+    });
+- name: European and numeric revenue amounts are parsed
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'purchase',
+      page_location: 'https://www.gamma.nl/checkout',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      transaction_id: 'GW-1',
+      net_value_wo_shipping: '1.849,00'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    function revenue(net, value, shipping) {
+      eventData.net_value_wo_shipping = net;
+      eventData.value = value;
+      eventData.shipping = shipping;
+      runCode({
+        appId: 'brand',
+        cookieMode: 'server',
+        requireAnalyticsConsent: false
+      });
+      return require('JSON').parse(sent.body).cr;
+    }
+    assertThat(revenue('1.849,00', '10', '1')).isEqualTo('1849');
+    assertThat(revenue('1849,00', undefined, undefined)).isEqualTo('1849');
+    assertThat(revenue('1.849', '10', undefined)).isEqualTo('1.849');
+    assertThat(revenue('12.500', undefined, undefined)).isEqualTo('12.500');
+    assertThat(revenue('1.000', undefined, undefined)).isEqualTo('1.000');
+    assertThat(revenue('12.50', undefined, undefined)).isEqualTo('12.50');
+    assertThat(revenue('1849.00', '1', '1')).isEqualTo('1849.00');
+    assertThat(revenue(1849.5, undefined, undefined)).isEqualTo('1849.5');
+    assertThat(revenue(1.849, '10', undefined)).isEqualTo('1.849');
+    assertThat(revenue('0,99', undefined, undefined)).isEqualTo('0.99');
+    assertThat(revenue('1,5', undefined, undefined)).isEqualTo('1.5');
+    assertThat(revenue('12,50', undefined, undefined)).isEqualTo('12.5');
+    assertThat(revenue('1849,50', undefined, undefined)).isEqualTo('1849.5');
+    assertThat(revenue('1.849,00 EUR', undefined, undefined)).isEqualTo('1849');
+    assertThat(revenue('1849,00 €', undefined, undefined)).isEqualTo('1849');
+    assertThat(revenue('1,849.00', undefined, undefined)).isEqualTo('1849');
+    assertThat(revenue(undefined, '199,00', '15,00')).isEqualTo('184');
+    assertThat(revenue(undefined, 1849, undefined)).isEqualTo('1849');
+- name: An explicit net of 0 wins over value
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'purchase',
+      page_location: 'https://www.gamma.nl/checkout',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      transaction_id: 'GW-2',
+      net_value_wo_shipping: 0,
+      value: '1.849',
+      shipping: '0'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).cr).isEqualTo('0');
+    eventData.net_value_wo_shipping = '0';
+    eventData.value = '0';
+    eventData.shipping = undefined;
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).cr).isEqualTo('0');
+- name: Value minus shipping below zero is sent as zero
+  code: |-
+    const eventData = {
+      event_name: 'purchase',
+      page_location: 'https://www.gamma.nl/checkout',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      transaction_id: 'GW-3',
+      value: '10',
+      shipping: '25'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return ['3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613'];
+      return [];
+    });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).cr).isEqualTo('0');
+    assertThat(require('JSON').parse(sent.body).cid).isEqualTo('GW-3');
+    assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: Revenue clamped to 0 because value minus shipping was negative'
+    );
+    eventData.shipping = 'not-a-number';
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertApi('gtmOnFailure').wasCalled();
+- name: Consent event flag denies or allows without a Google signal
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.gamma.nl/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      analytics_consent: false
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      consentField: 'analytics_consent',
+      requireAnalyticsConsent: true
+    });
+    assertApi('sendHttpRequest').wasNotCalled();
+    eventData.analytics_consent = 'granted';
+    eventData['x-ga-gcs'] = 'G100';
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      consentField: 'analytics_consent',
+      requireAnalyticsConsent: true
+    });
+    assertApi('sendHttpRequest').wasCalled();
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(uid);
+    eventData.analytics_consent = undefined;
+    eventData.kb_consent = 'denied';
+    delete eventData['x-ga-gcs'];
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      consentField: 'kb_consent',
+      requireAnalyticsConsent: true
+    });
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: Skipped, analytics consent denied'
+    );
+- name: Advertising cookies win over event ids unless the field is set
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.gamma.nl/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      client_id: '999.1',
+      fbp: 'fb.1.event',
+      ga: 'GA1.1.event',
+      gclaw: 'GCL.event'
+    };
+    const sent = {};
+    let useCookies = true;
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      if (!useCookies) return [];
+      if (name === '_fbp') return ['fb.1.cookie'];
+      if (name === '_ga') return ['GA1.1.cookie'];
+      if (name === '_gcl_aw') return ['GCL.cookie'];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).c).isEqualTo({
+      f: 'fb.1.cookie',
+      g: 'GA1.1.cookie',
+      g2: 'GCL.cookie'
+    });
+    useCookies = false;
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      fbpField: 'fbp',
+      gaField: 'ga',
+      gclawField: 'gclaw',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).c).isEqualTo({
+      f: 'fb.1.event',
+      g: 'GA1.1.event',
+      g2: 'GCL.event'
+    });
+- name: Transaction id wins and a checkout token is only skipped as a fallback
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const orderUuid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+    const token = '8f3a2c1b9e0d4a6f7c5b8a1d2e3f4a5b';
+    const eventData = {
+      event_name: 'purchase',
+      page_location: 'https://www.gamma.nl/checkout',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      transaction_id: orderUuid,
+      order_name: 'GW-1001',
+      checkout_id: token,
+      value: '10'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).cid).isEqualTo(orderUuid);
+    eventData.transaction_id = '';
+    eventData.order_name = '';
+    eventData.checkout_token = 'GW-9';
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).cid).isEqualTo('GW-9');
+- name: Empty new fields match a standard pageview and purchase
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.brand.com/shoes',
+      page_referrer: 'https://www.google.com/',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      client_id: '999.1',
+      customer_id: 'loyalty-should-be-ignored',
+      fpid: 'FPID2.2.AbCdEfGhIjKlMnOp.1700000000',
+      ga: 'GA1.1.event',
+      fbp: 'fb.1.event',
+      gclaw: 'GCL.event'
+    };
+    const sent = {};
+    const emptyFields = {
+      appId: 'brand',
+      eventNameMode: 'pageview',
+      cookieMode: 'server',
+      cookieDomain: '',
+      visitorIdField: '',
+      fpidField: '',
+      fpidCookie: '',
+      customerIdField: '',
+      customerIdCookie: '',
+      fbpField: '',
+      gaField: '',
+      gclawField: '',
+      consentField: '',
+      customerId: 'abc123hashed',
+      requireAnalyticsConsent: false
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      if (name === 'tracking-customerId') return ['loyalty-cookie'];
+      if (name === 'FPID') return ['FPID2.2.AbCdEfGhIjKlMnOp.1700000000'];
+      if (name === '_fbp') return ['fb.1.1785842487563.2478498648'];
+      if (name === '_ga') return ['GA1.1.1536064294.1788203550'];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode(emptyFields);
+    assertThat(require('JSON').parse(sent.body)).isEqualTo({
+      ev: 'pageview',
+      aid: 'brand',
+      mid: '',
+      uid: uid,
+      u: 'https://www.brand.com/shoes',
+      r: 'https://www.google.com/',
+      i: 1793702543000,
+      f: 1793702543000,
+      d: '[{"ip":"631f08140b24b7274d12df3c37a1a80ce5876dafd7007d772e0114fddf88b682","ua":"Mozilla/5.0","customer_id":"abc123hashed"}]',
+      c: {
+        f: 'fb.1.1785842487563.2478498648',
+        g: 'GA1.1.1536064294.1788203550'
+      },
+      vv: '1.0'
+    });
+    eventData.event_name = 'purchase';
+    eventData.page_location = 'https://www.brand.com/booking/confirmation';
+    eventData.transaction_id = 'BK-20261104-5531';
+    eventData.net_value_wo_shipping = '1849.00';
+    eventData.value = '9999';
+    eventData.shipping = '50';
+    eventData.gclid = 'EAIaIQobChMIyrDh8vu';
+    runCode(emptyFields);
+    const purchase = require('JSON').parse(sent.body);
+    assertThat(purchase.cid).isEqualTo('BK-20261104-5531');
+    assertThat(purchase.cr).isEqualTo('1849.00');
+    assertThat(purchase.c).isEqualTo({
+      f: 'fb.1.1785842487563.2478498648',
+      g: 'GA1.1.1536064294.1788203550',
+      g1: 'EAIaIQobChMIyrDh8vu'
+    });
+    assertThat(require('JSON').parse(purchase.d)[0].customer_id).isEqualTo('abc123hashed');
+    assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
+- name: A non-UUID _kbuid is kept unless the event has a valid id
+  code: |-
+    const eventUid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.brand.com/shoes',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return ['not-a-uuid'];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertApi('generateRandom').wasNotCalled();
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo('not-a-uuid');
+    assertApi('setCookie').wasCalledWith('_kbuid', 'not-a-uuid', {
+      domain: 'auto',
+      path: '/',
+      'max-age': 34560000,
+      secure: true,
+      sameSite: 'lax',
+      httpOnly: false
+    });
+    eventData.kbuid = eventUid;
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      visitorIdField: 'kbuid',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(eventUid);
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: Ignored invalid _kbuid cookie'
+    );
+- name: Uppercase UUIDs are lowercased
+  code: |-
+    const upper = '3F6C2A9E-8B41-4D7A-9C25-71E0B4D8A613';
+    const lower = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.brand.com/shoes',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      kbuid: upper
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [upper];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(lower);
+    assertApi('setCookie').wasCalledWith('_kbuid', lower, {
+      domain: 'auto',
+      path: '/',
+      'max-age': 34560000,
+      secure: true,
+      sameSite: 'lax',
+      httpOnly: false
+    });
+    mock('getCookieValues', function() { return []; });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      visitorIdField: 'kbuid',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).uid).isEqualTo(lower);
+    assertApi('generateRandom').wasNotCalled();
+- name: Success logs are preview only and skip logs stay visible
+  code: |-
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.brand.com/shoes',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0'
+    };
+    mock('getContainerVersion', function() {
+      return {debugMode: false, previewMode: false};
+    });
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function() { return []; });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function() {
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      requireAnalyticsConsent: false
+    });
+    assertApi('setCookie').wasCalled();
+    assertApi('logToConsole').wasNotCalled();
+    runCode({
+      appId: 'brand',
+      cookieMode: 'client',
+      requireAnalyticsConsent: false
+    });
+    assertApi('logToConsole').wasCalledWith(
+      'Kickbite Server-Side Tag: Not sent: no valid visitor id'
+    );
+    assertApi('gtmOnSuccess').wasCalled();
+- name: client_id is used when the _ga cookie is missing
+  code: |-
+    const uid = '3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613';
+    const eventData = {
+      event_name: 'page_view',
+      page_location: 'https://www.brand.com/shoes',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      client_id: '1536064294.1788203550'
+    };
+    const sent = {};
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return [uid];
+      return [];
+    });
+    mock('getTimestampMillis', function() { return 1793702543000; });
+    mock('sendHttpRequest', function(url, options, body) {
+      sent.body = body;
+      return {then: function(onSuccess) { onSuccess({statusCode: 200}); }};
+    });
+    runCode({
+      appId: 'brand',
+      cookieMode: 'server',
+      gaField: '',
+      requireAnalyticsConsent: false
+    });
+    assertThat(require('JSON').parse(sent.body).c).isEqualTo({
+      g: '1536064294.1788203550'
+    });
+- name: A comma followed by exactly three digits fails the purchase
+  code: |-
+    const eventData = {
+      event_name: 'purchase',
+      page_location: 'https://www.gamma.nl/checkout',
+      ip_override: '203.0.113.10',
+      user_agent: 'Mozilla/5.0',
+      transaction_id: 'GW-4',
+      net_value_wo_shipping: '1,849'
+    };
+    mock('getEventData', function(keyPath) {
+      const parts = keyPath.split('.');
+      let value = eventData;
+      for (let i = 0; i < parts.length; i++) {
+        if (value === undefined || value === null) return undefined;
+        value = value[parts[i]];
+      }
+      return value;
+    });
+    mock('getCookieValues', function(name) {
+      if (name === '_kbuid') return ['3f6c2a9e-8b41-4d7a-9c25-71e0b4d8a613'];
+      return [];
+    });
+    function fails(amount) {
+      eventData.net_value_wo_shipping = amount;
+      runCode({
+        appId: 'brand',
+        cookieMode: 'server',
+        requireAnalyticsConsent: false
+      });
+    }
+    fails('1,849');
+    fails('12,500');
+    fails('1,000');
+    fails('0,999');
+    assertApi('sendHttpRequest').wasNotCalled();
+    assertApi('gtmOnFailure').wasCalled();
+    assertApi('gtmOnSuccess').wasNotCalled();
 
 
 ___NOTES___
