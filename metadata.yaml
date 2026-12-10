@@ -1,6 +1,8 @@
 homepage: "https://kickbite.io"
 documentation: "https://github.com/juangarzonkickbite/kickbite-server-side-tag#readme"
 versions:
+  - sha: 7aba207117a4f4cea9da6a7e6818ce425d2ff904
+    changeNotes: Make FPID, customer id, and event click ids opt-in. An install that leaves the new fields empty keeps the previous payloads and tag status.
   - sha: a3c21612b2652a8c0de45eb3d07a50ad0eb72c31
     changeNotes: Accept an FPID and an event customer id when the container is on another domain. Validate visitor ids before use, parse European revenue, and fail the tag when a required id is missing.
   - sha: c42da62f31e02ff33a5e0baa5c572a514ee1dc07
