@@ -1,6 +1,8 @@
 homepage: "https://kickbite.io"
 documentation: "https://github.com/juangarzonkickbite/kickbite-server-side-tag#readme"
 versions:
+  - sha: ac9d1c837d083c2cc38c4a58c476d75f0749bdbf
+    changeNotes: Add the read_container_data permission for getContainerVersion. Restore the client_id fallback and reject an ambiguous comma thousands amount.
   - sha: 7aba207117a4f4cea9da6a7e6818ce425d2ff904
     changeNotes: Make FPID, customer id, and event click ids opt-in. An install that leaves the new fields empty keeps the previous payloads and tag status.
   - sha: a3c21612b2652a8c0de45eb3d07a50ad0eb72c31
